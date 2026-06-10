@@ -1,0 +1,131 @@
+{
+  "customer_id": "1234567890",
+  "customer_name": "Example Video Account",
+  "plan_date": "2026-05-01",
+  "plan_notes": "Sanitized demo plan for validating paused YouTube campaign build specs. Replace all IDs, URLs, audiences, names, and budgets before using against a real account.",
+
+  "campaigns": [
+    {
+      "name": "YT Views | Product Demo | Validation | 2026-05-01",
+      "channel_type": "VIDEO",
+      "channel_sub_type": "VIDEO_ACTION",
+      "status": "PAUSED",
+      "daily_budget_usd": 25,
+      "daily_budget_notes": "Example validation budget. Confirm live budget with the operator before launch.",
+
+      "video_url": "https://www.youtube.com/watch?v=aqz-KE-bpKQ",
+      "video_title": "Example Product Demo Video",
+
+      "geo_targets": [
+        { "country": "US", "geo_target_constant": "2840", "notes": "United States" }
+      ],
+      "languages": [
+        { "code": "en", "language_constant": "1000", "notes": "English" }
+      ],
+
+      "network": {
+        "youtube": true,
+        "content_network": false,
+        "notes": "YouTube-only. Avoid video partners/content network leakage unless explicitly approved."
+      },
+
+      "inventory_type": "VIDEO_QUALITY_HIGH_INVENTORY",
+
+      "ad_group": {
+        "name": "Product Demo | Custom Segment",
+        "type": "VIDEO_RESPONSIVE",
+        "ad": {
+          "type": "RESPONSIVE_VIDEO_AD",
+          "headlines": ["See the Product Demo"],
+          "long_headlines": ["Watch the Full Product Demo"],
+          "descriptions": ["Watch the full demo before making campaign decisions"],
+          "call_to_action": "WATCH_MORE"
+        }
+      },
+
+      "custom_segments": [
+        {
+          "name": "Example Product Interest",
+          "type": "SEARCH_AND_INTEREST",
+          "keywords": [
+            "example product",
+            "product demo",
+            "product review",
+            "how to choose software",
+            "best workflow tool"
+          ],
+          "urls": [
+            "https://www.youtube.com/@example",
+            "https://www.example.com/resources"
+          ],
+          "notes": "Custom segment example. Create in UI or validate a separate customAudiences:mutate path before relying on API writes."
+        }
+      ],
+
+      "audience_user_lists": [],
+      "audience_notes": "Uses custom segment only. Add real user-list IDs only in private plans."
+    },
+    {
+      "name": "YT Views | Warm Audience | Validation | 2026-05-01",
+      "channel_type": "VIDEO",
+      "channel_sub_type": "VIDEO_ACTION",
+      "status": "PAUSED",
+      "daily_budget_usd": 25,
+      "daily_budget_notes": "Example validation budget. Confirm live budget with the operator before launch.",
+
+      "video_url": "https://www.youtube.com/watch?v=aqz-KE-bpKQ",
+      "video_title": "Example Warm Audience Video",
+
+      "geo_targets": [
+        { "country": "US", "geo_target_constant": "2840", "notes": "United States" }
+      ],
+      "languages": [
+        { "code": "en", "language_constant": "1000", "notes": "English" }
+      ],
+
+      "network": {
+        "youtube": true,
+        "content_network": false,
+        "notes": "YouTube-only. Avoid video partners/content network leakage unless explicitly approved."
+      },
+
+      "inventory_type": "VIDEO_QUALITY_HIGH_INVENTORY",
+
+      "ad_group": {
+        "name": "Warm Audience | Viewer List",
+        "type": "VIDEO_RESPONSIVE",
+        "ad": {
+          "type": "RESPONSIVE_VIDEO_AD",
+          "headlines": ["Watch the Full Story"],
+          "long_headlines": ["Watch the Full Video Before You Decide"],
+          "descriptions": ["Continue with the full video"],
+          "call_to_action": "WATCH_MORE"
+        }
+      },
+
+      "custom_segments": [],
+
+      "audience_user_lists": [
+        {
+          "list_id": "1111111111",
+          "name": "Example Video Viewers 30 Days",
+          "search_size": 100000,
+          "notes": "Placeholder user list. Replace with a real private list ID before read-only/API validation."
+        }
+      ],
+      "audience_notes": "Example warm-list route. Keep real audience IDs in private, account-specific plans."
+    }
+  ],
+
+  "api_limitations": {
+    "validate_only_blocked": true,
+    "error": "MUTATE_NOT_ALLOWED -- Mutates are not allowed for the requested resource. trigger: VIDEO",
+    "affected_endpoints": [
+      "adGroupCriteria:mutate (user list targeting on VIDEO ad groups)",
+      "campaignCriteria:mutate (location targeting on VIDEO campaigns)",
+      "campaignCriteria:mutate (language targeting on VIDEO campaigns)"
+    ],
+    "implication": "Do not assume VIDEO campaign targeting can be validateOnly-tested or mutated through the Search-oriented apply-layer endpoints.",
+    "workaround": "Use this plan as a build spec. Create campaigns PAUSED in UI or Google Ads Editor, then verify settings against the plan before enabling."
+  }
+}

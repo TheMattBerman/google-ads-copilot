@@ -77,6 +77,7 @@ The live apply layer supports three bounded write categories:
 - ❌ Deleting anything
 - ❌ Conversion action changes
 - ❌ Account-level settings
+- ❌ **VIDEO campaign targeting mutations** — the current REST/apply path returns `MUTATE_NOT_ALLOWED` for VIDEO targeting changes. See `scripts/video-layer/` for the validated alternative path.
 
 ---
 
@@ -503,3 +504,31 @@ Operator workflow: `OPERATOR-PLAYBOOK.md`.
 - [ ] Test undo for each action type (negative remove, keyword enable, ad group enable)
 - [ ] Run 5+ apply sessions manually before any automation
 - [ ] Review audit trail quality with operator after first 10 sessions
+
+---
+
+## Video Campaign Path (2026-05-01)
+
+The apply-layer scripts (`gads-apply.sh`, `gads-undo.sh`, etc.) support **Search campaign mutations only**.
+
+**VIDEO campaign targeting cannot be handled by the existing apply-layer path.** The API returns `MUTATE_NOT_ALLOWED` for targeting mutations against existing VIDEO resources — including `validateOnly: true` dry-run probes for geo/language/audience targeting. This was discovered during a real YouTube campaign dry-run on 2026-05-01.
+
+### What to use instead
+
+`scripts/video-layer/` provides a separate validation and build-spec workflow:
+
+1. **Plan JSON** — Define campaigns, targeting, audiences, budgets as structured data
+2. **`video-validate.sh`** — Three-level validation (schema → read-only → API probes)
+3. **Scripts or UI/Editor build** — Use the validated plan as a spec for Google Ads Scripts or manual campaign creation
+
+### Do NOT
+
+- Point `gads-apply.sh` at VIDEO campaigns — it will fail
+- Assume `validateOnly` works for VIDEO resources — it doesn't
+- Build VIDEO campaigns via API without testing the specific endpoint first
+
+### Programmatic route
+
+Google Ads API cannot create/update Video campaigns, but Google Ads Scripts can manage existing YouTube-based video campaigns: ad groups, ads, targeting, and reporting. Scripts cannot create Video campaigns from scratch, so create the paused shell in UI first if needed, then run the script in Preview mode before any live execution.
+
+See `scripts/video-layer/README.md` for full documentation and the sanitized example plan.
