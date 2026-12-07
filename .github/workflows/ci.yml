@@ -1,0 +1,26 @@
+name: ci
+on: [push, pull_request]
+permissions: { contents: read }
+jobs:
+  test:
+    strategy: { fail-fast: false, matrix: { os: [ubuntu-latest, macos-latest] } }
+    runs-on: ${{ matrix.os }}
+    env: { GADS_OFFLINE: "1" }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tool versions
+        run: bash --version | head -1; jq --version; curl --version | head -1; python3 --version
+      - name: Install shellcheck (linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y shellcheck
+      - name: shellcheck
+        if: runner.os == 'Linux'
+        run: git ls-files '*.sh' | xargs shellcheck -S warning
+      - name: Syntax under /bin/bash (macOS = bash 3.2)
+        run: for f in $(git ls-files '*.sh'); do /bin/bash -n "$f"; done
+      - name: Unit + integration tests (mocked HTTP)
+        run: /bin/bash tests/run.sh
+      - name: Evals
+        run: python3 -B evals/run.py
+      - name: Examples are reproducible
+        run: ./scripts/build-examples.sh && git diff --exit-code -- examples/
