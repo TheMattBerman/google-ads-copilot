@@ -1,9 +1,10 @@
 ---
 name: google-ads-intent-map
 description: >
-  Build or update a Google Ads Intent Map from search terms, campaign data, and account context.
-  Pulls live data via MCP or works with manual exports. Produces structure drafts when
-  intent classes need separation.
+  Build or update a Google Ads Intent Map from search terms, campaign data, and account
+  context. Uses live data (google-ads-mcp) or works with manual exports. Produces structure
+  drafts when intent classes need separation. Use when the user wants to understand what
+  kinds of searches the account is buying.
 ---
 
 # Google Ads Intent Map
@@ -101,6 +102,7 @@ See `<kit>/data/export-formats.md` for recommended format.
    - **Branded** — searching for your brand specifically
    - **Junk** — no plausible path to conversion
 7. For each class: note representative queries, performance profile, and current routing (which campaign/ad group they land in).
+   - Competitor clusters (comparison or competitor-name queries): if StealAds connector tools are available, you may add what those competitors advertise on Meta as messaging context — see `<kit>/references/competitor-messaging-stealads.md`. It never changes the intent class, which comes from the search terms.
 8. Separate high-confidence signals from ambiguous ones.
 9. Infer structural implications — which classes are incorrectly sharing optimization buckets?
 10. Build or update `workspace/ads/intent-map.md`.

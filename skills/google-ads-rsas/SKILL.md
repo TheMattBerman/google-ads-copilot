@@ -1,9 +1,10 @@
 ---
 name: google-ads-rsas
 description: >
-  Generate or refine Google Ads RSA recommendations using real buyer language from search terms,
-  intent clusters, and winning modifiers. Pulls live data via MCP or works with manual exports.
-  Produces RSA refresh drafts.
+  Generate or refine Google Ads RSA recommendations using real buyer language from search
+  terms, intent clusters, and winning modifiers. Uses live data (google-ads-mcp) or works
+  with manual exports. Produces RSA refresh drafts. Use when the user wants new or better
+  responsive search ad headlines and descriptions.
 ---
 
 # Google Ads RSAs
@@ -103,9 +104,10 @@ Ask the user for:
 3. For search-term buyer language, run the shared retrieval ladder (`<kit>/data/search-term-retrieval.md`). In `pmax-fallback`, use rows for language extraction only. In `limited`, rely on asset performance data.
 4. Extract buyer language and repeated modifiers from converting search terms when available, or from PMax query rows when only language visibility is available.
 5. Review current RSA assets: what's BEST, GOOD, LOW, UNRATED?
-5. Determine the core promise and LP fit.
-6. Recommend RSA components: headline themes, description angles, message hierarchy.
-7. Save outputs to workspace memory.
+6. Determine the core promise and LP fit.
+7. **Competitor messaging (optional).** Only if StealAds connector tools are available: follow `<kit>/references/competitor-messaging-stealads.md` (read-only, max 3 competitors). Record findings in `workspace/ads/competitor-messaging.md` and cite them as "Competitor messaging (Meta, via StealAds)", separate from buyer language. Skip silently if the connector isn't there.
+8. Recommend RSA components: headline themes, description angles, message hierarchy.
+9. Save outputs to workspace memory.
 
 ## Draft Output
 
@@ -118,6 +120,7 @@ Create using `<kit>/drafts/templates/rsa-draft.md`:
 - Note pin recommendations (use sparingly)
 - Note which assets to consider removing and why
 - Source each new asset to the buyer language it came from
+- If competitor messaging was used, fill `### Competitor Messaging Inputs (optional)` and cite it as "Competitor messaging (Meta, via StealAds)"
 - Update `workspace/ads/drafts/_index.md`
 
 ### Always update workspace memory:

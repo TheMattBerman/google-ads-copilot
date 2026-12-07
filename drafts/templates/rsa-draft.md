@@ -42,6 +42,17 @@ Account: [Customer ID / Name]
 ### Reversibility
 Moderate — removed assets lose their performance history if re-added.
 
+### Competitor Messaging Inputs (optional)
+Only when competitor messaging was pulled (see `<kit>/references/competitor-messaging-stealads.md`). Delete this section otherwise.
+Source label: **Competitor messaging (Meta, via StealAds)** — kept separate from **Buyer language (search terms)**, which wins any conflict.
+
+| Competitor | Claim / offer / angle | Evidence (ad link, run length, still running) | Used as |
+|---|---|---|---|
+| [Competitor] | [claim] | [link · N days · yes/no] | [contrast headline / proof point to match / avoid — trademark] |
+
+- No competitor trademarks in headlines unless the user confirmed they're allowed.
+- Offers and prices come from the user, not from competitor ads.
+
 ## Dependencies
 - [e.g., "Matches the intent segmentation from structure draft X"]
 
