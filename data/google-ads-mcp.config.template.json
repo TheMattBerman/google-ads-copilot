@@ -2,16 +2,11 @@
   "mcpServers": {
     "google-ads-mcp": {
       "command": "pipx",
-      "args": [
-        "run",
-        "--spec",
-        "git+https://github.com/googleads/google-ads-mcp.git",
-        "google-ads-mcp"
-      ],
+      "args": ["run", "--spec", "google-ads-mcp==0.0.6", "google-ads-mcp"],
       "env": {
         "GOOGLE_APPLICATION_CREDENTIALS": "/ABSOLUTE/PATH/TO/credentials.json",
         "GOOGLE_CLOUD_PROJECT": "your-google-cloud-project-id",
-        "GOOGLE_ADS_DEVELOPER_TOKEN": "your-google-ads-developer-token"
+        "GOOGLE_ADS_MCP_TOOLS_CONFIG": "/ABSOLUTE/PATH/TO/<kit>/data/google-ads-mcp.tools_config.yaml"
       }
     }
   }

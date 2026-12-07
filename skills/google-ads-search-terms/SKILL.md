@@ -1,19 +1,23 @@
 ---
 name: google-ads-search-terms
 description: >
-  Analyze a Google Ads search terms report for waste, buyer-intent signals, negative candidates,
-  isolation opportunities, and messaging clues. Pulls live data via MCP or works with manual exports.
-  Produces negative keyword drafts and RSA drafts when findings warrant.
+  Analyze a Google Ads search terms report for waste, buyer-intent signals, negative
+  candidates, isolation opportunities, and messaging clues. Uses live data (google-ads-mcp)
+  or works with manual exports. Produces negative keyword drafts and RSA drafts when
+  findings warrant. Use when the user shares or asks about search terms / search query
+  reports.
 ---
 
 # Google Ads Search Terms Review
 
+> **Kit files.** `<kit>` is the `google-ads` skill directory: `~/.claude/skills/google-ads` (Claude Code), `~/.codex/skills/google-ads` (Codex), or the repo root in a git checkout. Find it with `<kit>/scripts/gads-home.sh` if unsure. **Workspace** (`workspace/ads/`) is always relative to the user's current project directory, never inside `<kit>`.
+
 Read first:
-- `google-ads/references/operator-thesis.md`
-- `google-ads/references/query-patterns.md`
-- `google-ads/references/intent-map.md`
-- `google-ads/references/negatives-playbook.md`
-- `google-ads/references/deliverable-templates.md`
+- `<kit>/references/operator-thesis.md`
+- `<kit>/references/query-patterns.md`
+- `<kit>/references/intent-map.md`
+- `<kit>/references/negatives-playbook.md`
+- `<kit>/references/deliverable-templates.md`
 
 Read workspace if available:
 - `workspace/ads/account.md`
@@ -50,7 +54,7 @@ ORDER BY metrics.cost_micros DESC
 LIMIT 500
 ```
 
-**Retrieval ladder** — if the primary query returns no rows, follow the shared retrieval ladder in `data/search-term-retrieval.md`. The ladder walks through account-wide → search-only → campaign enumeration → campaign-scoped classic → PMax `campaign_search_term_view` → limited visibility. Each step labels its `retrieval_mode` and the diagnostics shape is defined in that doc. Report the retrieval mode in the output header. In `pmax-fallback` mode, present query rows but do not fabricate cost/CPA analysis. In `limited` mode, shift to campaign/asset-group/tracking analysis and request a UI export.
+**Retrieval ladder** — if the primary query returns no rows, follow the shared retrieval ladder in `<kit>/data/search-term-retrieval.md`. The ladder walks through account-wide → search-only → campaign enumeration → campaign-scoped classic → PMax `campaign_search_term_view` → limited visibility. Each step labels its `retrieval_mode` and the diagnostics shape is defined in that doc. Report the retrieval mode in the output header. In `pmax-fallback` mode, present query rows but do not fabricate cost/CPA analysis. In `limited` mode, shift to campaign/asset-group/tracking analysis and request a UI export.
 
 **Supplementary: High-spend zero-conversion terms (waste hunt):**
 ```sql
@@ -108,7 +112,7 @@ WHERE campaign_criterion.negative = TRUE
   AND campaign_criterion.type = 'KEYWORD'
 ```
 
-See `data/gaql-recipes.md` for additional queries.
+See `<kit>/data/gaql-recipes.md` for additional queries.
 
 ### Date Range Fallback
 
@@ -124,13 +128,13 @@ Ask the user for:
 
 Also request existing negative keyword list if available.
 
-See `data/export-formats.md` for recommended format.
+See `<kit>/data/export-formats.md` for recommended format.
 
 ---
 
 ## Process
 1. **Announce mode** (connected/export).
-2. In connected mode, run the shared retrieval ladder (`data/search-term-retrieval.md`). Report the resulting `retrieval_mode` in the output header.
+2. In connected mode, run the shared retrieval ladder (`<kit>/data/search-term-retrieval.md`). Report the resulting `retrieval_mode` in the output header.
 3. If retrieval mode is `pmax-fallback`, present query rows but do not fabricate cost/CPA analysis. If `limited`, shift to campaign/asset-group/tracking analysis and request a UI export.
 4. Review terms by spend, conversions, CPA/ROAS, and recurring modifiers when those metrics are available.
 5. Group terms into meaningful clusters (buyer intent, comparison, informational, junk, branded).
@@ -152,15 +156,17 @@ See `data/export-formats.md` for recommended format.
 ### Negative Keyword Draft
 **Trigger:** 3+ clear waste terms identified with combined spend > $50 (or any single term > $25 waste).
 
-Create a draft using `drafts/templates/negative-draft.md`:
+Create a draft using `<kit>/drafts/templates/negative-draft.md`:
 - Write to `workspace/ads/drafts/YYYY-MM-DD-[account-slug]-negatives.md`
 - Include every recommended negative with: keyword, match type, scope, reason, spend wasted, collateral risk
 - Update `workspace/ads/drafts/_index.md`
 
+**Apply Manifest (required for apply-eligible drafts).** Negative, pause, and budget drafts must end with the template's `## Apply Manifest` JSON block (schema `0.3`): the real customer ID, one action per change, and campaign / ad group names, keyword text, and match types exactly as they appear in the account. Leave `approved_by` / `approved_at` as placeholders — only the human approves. `gads-apply.sh plan` reads only the manifest, so keep it consistent with the prose. Schema: `<kit>/drafts/ACTION-MANIFEST.md`.
+
 ### RSA Draft
 **Trigger:** Clear buyer language patterns identified that differ from current ad copy.
 
-Create a draft using `drafts/templates/rsa-draft.md`:
+Create a draft using `<kit>/drafts/templates/rsa-draft.md`:
 - Write to `workspace/ads/drafts/YYYY-MM-DD-[account-slug]-rsa-refresh.md`
 - Include specific headlines/descriptions derived from converting query language
 - Update `workspace/ads/drafts/_index.md`

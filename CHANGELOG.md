@@ -1,5 +1,91 @@
 # Changelog
 
+## 0.5.0 — 2026-12-xx
+
+Modernization release: Claude Code + Codex, Google Ads API v26, and a two-phase apply layer that
+agents can't self-confirm.
+
+### Breaking changes / migration
+- **Install target moved.** `./install.sh` now installs into `~/.claude/skills` (Claude Code) as a kit
+  home (`google-ads/`) plus one skill folder per sub-skill; `--codex` also installs into
+  `${CODEX_HOME:-~/.codex}/skills`; `--target DIR` for anything else. The `auto`/legacy-host modes are gone.
+- **Move your workspace.** `workspace/ads/` now lives in your project folder, not in the install dir.
+  If you used the old installer, your reversal registry is under the old install's `workspace/`;
+  `install.sh` prints the exact `mv` command (it never moves it for you).
+- **Apply is plan → commit.** `gads-apply.sh plan <draft>` then `gads-apply.sh commit <plan-id> --confirm <code>`.
+  The old `gads-apply.sh <draft>` still works for humans at an interactive terminal only (reads `/dev/tty`,
+  never stdin; refuses without a TTY). Same for `gads-undo.sh`.
+- **Manifest and approval required.** `plan` reads only the `## Apply Manifest` (schema `0.3`) and requires
+  `approved_by`/`approved_at` (or `Status: approved`). Legacy drafts: run `gads-apply.sh convert <draft>`
+  and paste the reviewed block in.
+- **`--force` is gone**; `--override-cooldown` only overrides the budget cooldown and is recorded.
+  Budget commits use `--confirm-budgets` instead of typing "confirm budgets".
+- **Developer token optional.** Leave `GOOGLE_ADS_DEVELOPER_TOKEN` unset (sunset by Google).
+- **Token cache moved** from `/tmp` to `${XDG_CACHE_HOME:-~/.cache}/google-ads-copilot/` (mode 600).
+- `scripts/test-mcp.sh` is now `scripts/gads-doctor.sh` (the old name still works).
+- `gads-smoke-test.sh` needs `--live --customer CID --campaign-id ID` and a typed confirmation.
+
+### Platform
+- Targets Claude Code, Codex, and any agent that reads `SKILL.md` folders; legacy host support removed.
+- `install.sh` / `uninstall.sh` rewritten (`--target`, `--codex`, `--agents`/`--no-agents`, `--dry-run`,
+  bundle installs); uninstall refuses on a kit home that still holds a `workspace/`.
+- Every `SKILL.md` has a host-neutral description and a "Kit files" block, and refers to kit files as `<kit>/…`.
+- Subagents install as `~/.claude/agents/google-ads-*.md`.
+- `CLAUDE.md`, `AGENTS.md`, `VERSION`; release bundles read `VERSION`, ship `tests/`, and drop maintainer docs.
+
+### API
+- Google Ads REST pinned to **v26** (`data/api-versions.json` records sunset months; `check-api-version.sh`
+  fails within 90 days of sunset). Stale version folklore removed from docs.
+- `google-ads-mcp` pinned to `0.0.6` with a read-only `tools_config.yaml`; new tool names
+  (`customers_list_accessible_customers`, `search_search`, `metadata_get_resource_metadata`).
+- One HTTP layer (`scripts/lib/http.sh`): secrets never on argv, offline guard (`GADS_OFFLINE=1`), mock mode,
+  one-line error summaries with special cases for a sunset version and `CLOUD_PROJECT_NOT_APPROVED_FOR_PRODUCTION`.
+- Read scripts call REST + GAQL directly (no third-party MCP CLI).
+
+### Safety
+- Six invariants, verbatim in `APPLY-LAYER.md`, `CLAUDE.md`, `AGENTS.md`, and the apply skill.
+- `plan`: strict all-or-nothing manifest validation, approval + account checks, live pre-state, `validateOnly`
+  for every mutation, a checksum-derived confirm code, 15-minute expiry.
+- `commit`: refuses on wrong code / expiry / edited draft / recommit / `GADS_READ_ONLY=1`; re-reads live state
+  and skips drifted actions; logs each action immediately; exit 4 on partial.
+- Undo uses the same plan → commit flow, verifies, logs, and unwinds stacked budgets newest-first.
+- `GADS_READ_ONLY=1` kill switch; README permission snippet for a harness-level prompt.
+
+### Fixes
+- F1 API pinned to a supported version (v26).
+- F2 Mutation errors keep the response body; duplicate negatives detected by `errorCode`.
+- F3 Confirmation can no longer come from stdin; drafts must be approved.
+- F4 Already-paused targets become `noop`, so undo never re-enables a pause the kit didn't make.
+- F5 Undo verifies and writes the audit log; unverified undos stay active.
+- F6 Invalid manifest actions are reported, never silently dropped.
+- F7 Legacy parser keeps the last line of a section and never infers a campaign.
+- F8 Smoke test requires explicit targets and a typed confirmation, and restores via a trap.
+- F9 Kit home / workspace split; budget gates read the real workspace.
+- F10 Client identifiers removed from current files; private denylist replaces the inline grep.
+- F11 Private, keyed token cache; refresh body sent from a file.
+- F12 Read layer ported to REST; doctor replaces the old MCP test script.
+- F13 Developer token optional everywhere and never printed.
+- F14 Lookup/verify errors are errors, not "not found"; a lookup error aborts the plan.
+- F15 bash 3.2 compatible (no `${x,,}` / `${x^^}`).
+- F16 Documented guardrails now exist (50-action cap, account match, duplicate pre-check, ENABLED check).
+- F17 Budget cooldown keyed by account + campaign id; undone changes still count.
+- F18 Evals call the real plan path; the classifier section is labelled a toy smoke test.
+- F19 Operator comes from `GADS_OPERATOR` / git / `$USER`.
+- F20 `list-customers.sh` error handling works under `set -e`.
+- F21 Registry writes are atomic under a lock; reversal ids are `rev-YYYYMMDD-<hex>`.
+
+### Tests / CI
+- Offline suite in `tests/` (HTTP, parse, plan, commit, undo, smoke guard, token, install, retrieval, docs,
+  privacy) with mocked HTTP that fails on any unmocked request.
+- GitHub Actions on ubuntu-latest and macos-latest (`/bin/bash` 3.2): shellcheck, syntax, tests, evals,
+  reproducible examples. Weekly API-version watch.
+- `scripts/build-examples.sh` regenerates the apply/undo/budget transcripts deterministically
+  (`GADS_NOW`, `GADS_ID_SEED`).
+
+### StealAds (optional)
+- `google-ads/references/competitor-messaging-stealads.md`: optional, read-only, budget-capped competitor
+  Meta messaging as extra evidence for RSA copy, kept separate from search-term evidence. No spend.
+
 ## 0.4.0 — Public Alpha (Builder Preview) — 2026-03-15
 
 ### Highlights

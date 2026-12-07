@@ -148,5 +148,91 @@
       "reason": "ok",
       "net_delta_micros": 0
     }
+  },
+  {
+    "id": "max-pct-change-blocks-large-move",
+    "type": "budget_guardrail",
+    "input": {
+      "tracking_confidence": "high",
+      "pending_tracking_drafts": false,
+      "actions": [
+        {
+          "current_micros": 50000000,
+          "proposed_micros": 70000000,
+          "max_pct_change": 30,
+          "cooldown_days": 7,
+          "days_since_last_change": 30
+        },
+        {
+          "current_micros": 60000000,
+          "proposed_micros": 40000000,
+          "max_pct_change": 30,
+          "cooldown_days": 7,
+          "days_since_last_change": 30
+        }
+      ]
+    },
+    "expected": {
+      "allowed": false,
+      "reason": "max_pct_change"
+    }
+  },
+  {
+    "id": "tiny-change-is-noop-delta",
+    "type": "budget_guardrail",
+    "input": {
+      "tracking_confidence": "high",
+      "pending_tracking_drafts": false,
+      "actions": [
+        {
+          "current_micros": 50000000,
+          "proposed_micros": 51000000,
+          "max_pct_change": 30,
+          "cooldown_days": 7,
+          "days_since_last_change": 30
+        },
+        {
+          "current_micros": 60000000,
+          "proposed_micros": 59000000,
+          "max_pct_change": 30,
+          "cooldown_days": 7,
+          "days_since_last_change": 30
+        }
+      ]
+    },
+    "expected": {
+      "allowed": false,
+      "reason": "noop_delta"
+    }
+  },
+  {
+    "id": "cooldown-override-is-explicit",
+    "type": "budget_guardrail",
+    "input": {
+      "tracking_confidence": "high",
+      "pending_tracking_drafts": false,
+      "force": true,
+      "actions": [
+        {
+          "current_micros": 50000000,
+          "proposed_micros": 55000000,
+          "max_pct_change": 30,
+          "cooldown_days": 7,
+          "days_since_last_change": 2
+        },
+        {
+          "current_micros": 60000000,
+          "proposed_micros": 55000000,
+          "max_pct_change": 30,
+          "cooldown_days": 7,
+          "days_since_last_change": 30
+        }
+      ]
+    },
+    "expected": {
+      "allowed": true,
+      "reason": "ok",
+      "net_delta_micros": 0
+    }
   }
 ]

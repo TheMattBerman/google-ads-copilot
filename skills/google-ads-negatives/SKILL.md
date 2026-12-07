@@ -2,19 +2,22 @@
 name: google-ads-negatives
 description: >
   Recommend negative keywords for Google Ads with the right match type, scope, and caution.
-  Pulls live data via MCP or works with manual exports. Always produces a negative keyword
-  draft for human review.
+  Uses live data (google-ads-mcp) or works with manual exports. Always produces a negative
+  keyword draft for human review. Use when the user asks for negative keywords or wants to
+  cut wasted search spend.
 ---
 
 # Google Ads Negatives
 
+> **Kit files.** `<kit>` is the `google-ads` skill directory: `~/.claude/skills/google-ads` (Claude Code), `~/.codex/skills/google-ads` (Codex), or the repo root in a git checkout. Find it with `<kit>/scripts/gads-home.sh` if unsure. **Workspace** (`workspace/ads/`) is always relative to the user's current project directory, never inside `<kit>`.
+
 Read first:
-- `google-ads/references/operator-thesis.md`
-- `google-ads/references/query-patterns.md`
-- `google-ads/references/negatives-playbook.md`
-- `google-ads/references/intent-map.md`
-- `google-ads/references/deliverable-templates.md`
-- `data/negative-inventory.md`
+- `<kit>/references/operator-thesis.md`
+- `<kit>/references/query-patterns.md`
+- `<kit>/references/negatives-playbook.md`
+- `<kit>/references/intent-map.md`
+- `<kit>/references/deliverable-templates.md`
+- `<kit>/data/negative-inventory.md`
 
 Read workspace if available:
 - `workspace/ads/account.md`
@@ -51,7 +54,7 @@ ORDER BY metrics.cost_micros DESC
 LIMIT 500
 ```
 
-**Retrieval ladder** — if the primary query returns no rows, follow the shared retrieval ladder in `data/search-term-retrieval.md`. In `pmax-fallback` mode, only recommend negatives for extremely obvious junk terms — do not recommend exact negatives without per-term metrics. In `limited` mode, do not recommend negatives at all — ask for a UI export.
+**Retrieval ladder** — if the primary query returns no rows, follow the shared retrieval ladder in `<kit>/data/search-term-retrieval.md`. In `pmax-fallback` mode, only recommend negatives for extremely obvious junk terms — do not recommend exact negatives without per-term metrics. In `limited` mode, do not recommend negatives at all — ask for a UI export.
 
 **Required: Existing campaign-level negatives:**
 ```sql
@@ -66,7 +69,7 @@ WHERE campaign_criterion.negative = TRUE
 ```
 
 **Required: Negative inventory verification (all locations):**
-Use the shared verification path in `data/negative-inventory.md` / `scripts/negative-inventory.sh` to check:
+Use the shared verification path in `<kit>/data/negative-inventory.md` / `<kit>/scripts/negative-inventory.sh` to check:
 - campaign-level negatives
 - ad-group-level negatives
 - shared negative lists
@@ -110,7 +113,7 @@ WHERE shared_set.type = 'NEGATIVE_KEYWORDS'
   AND shared_set.status = 'ENABLED'
 ```
 
-See `data/gaql-recipes.md` for additional queries.
+See `<kit>/data/gaql-recipes.md` for additional queries.
 
 ### Date Range Fallback
 
@@ -122,15 +125,15 @@ Ask the user for:
 - Search Terms report: last 30 days (sorted by Cost descending)
 - Current negative keyword list (campaign-level and shared lists)
 
-See `data/export-formats.md` for recommended format.
+See `<kit>/data/export-formats.md` for recommended format.
 
 ---
 
 ## Process
 1. **Announce mode** (connected/export).
 2. Load existing negatives from MCP query or `workspace/ads/negatives.md`.
-3. In connected mode, run the shared retrieval ladder (`data/search-term-retrieval.md`). Report `retrieval_mode` in the output header.
-4. Run the shared negative-inventory verification (`data/negative-inventory.md` / `scripts/negative-inventory.sh`) so you know whether negatives already exist at campaign, ad-group, or shared-list level.
+3. In connected mode, run the shared retrieval ladder (`<kit>/data/search-term-retrieval.md`). Report `retrieval_mode` in the output header.
+4. Run the shared negative-inventory verification (`<kit>/data/negative-inventory.md` / `<kit>/scripts/negative-inventory.sh`) so you know whether negatives already exist at campaign, ad-group, or shared-list level.
 5. If retrieval mode is `pmax-fallback`, only recommend negatives for extremely obvious junk terms. If `limited`, do not recommend negatives — ask for a UI export.
 6. Review query evidence and recurring waste clusters.
 7. Cross-reference against existing negatives — **never recommend what's already excluded.**
@@ -152,12 +155,14 @@ See `data/export-formats.md` for recommended format.
 ### Negative Keyword Draft — ALWAYS PRODUCED
 This skill's primary deliverable is a negative keyword draft. Every run that identifies exclusion-worthy terms produces one.
 
-Create using `drafts/templates/negative-draft.md`:
+Create using `<kit>/drafts/templates/negative-draft.md`:
 - Write to `workspace/ads/drafts/YYYY-MM-DD-[account-slug]-negatives.md`
 - Include every recommended negative with all fields: keyword, match type, scope, reason, spend wasted, collateral risk, reversibility
 - Group negatives by theme (e.g., "Job-seeker exclusions," "Informational queries," "Competitor brand terms")
 - Update `workspace/ads/drafts/_index.md`
 - Announce: "Draft created: `workspace/ads/drafts/YYYY-MM-DD-[account-slug]-negatives.md` — N negatives for [scope description]"
+
+**Apply Manifest (required for apply-eligible drafts).** Negative, pause, and budget drafts must end with the template's `## Apply Manifest` JSON block (schema `0.3`): the real customer ID, one action per change, and campaign / ad group names, keyword text, and match types exactly as they appear in the account. Leave `approved_by` / `approved_at` as placeholders — only the human approves. `gads-apply.sh plan` reads only the manifest, so keep it consistent with the prose. Schema: `<kit>/drafts/ACTION-MANIFEST.md`.
 
 ### Negatives to REMOVE
 The draft template now includes three sections: Add, Remove, and Narrow/Move.
@@ -181,7 +186,7 @@ The draft template now includes three sections: Add, Remove, and Narrow/Move.
 ### If isolation is the better answer
 When the analysis reveals that traffic doesn't need exclusion but rather better routing:
 - Note this in the negative draft's Dependencies section
-- Create a supplementary structure draft using `drafts/templates/structure-draft.md`
+- Create a supplementary structure draft using `<kit>/drafts/templates/structure-draft.md`
 - Link the two drafts to each other
 
 ### Always update workspace memory:

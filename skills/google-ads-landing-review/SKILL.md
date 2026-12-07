@@ -1,16 +1,18 @@
 ---
 name: google-ads-landing-review
 description: >
-  Diagnose landing page → conversion path problems for Google Ads traffic.
-  Separates tracking failures from UX/path failures — the two most commonly
-  confused sources of "low conversion rate." Pulls ad and campaign data via MCP,
-  then reviews landing pages via browser or URL fetch to assess message match,
-  load issues, form friction, and conversion path completeness. Produces a
-  landing-review draft when problems are found.
+  Diagnose landing page → conversion path problems for Google Ads traffic. Separates
+  tracking failures from UX/path failures — the two most commonly confused sources of "low
+  conversion rate." Uses ad and campaign data (google-ads-mcp), then reviews landing pages
+  via browser or URL fetch to assess message match, load issues, form friction, and
+  conversion path completeness. Produces a landing-review draft when problems are found. Use
+  when conversion rate is low or the user asks about landing pages for ads traffic.
 argument-hint: "[campaign name or URL]"
 ---
 
 # Google Ads Landing Review
+
+> **Kit files.** `<kit>` is the `google-ads` skill directory: `~/.claude/skills/google-ads` (Claude Code), `~/.codex/skills/google-ads` (Codex), or the repo root in a git checkout. Find it with `<kit>/scripts/gads-home.sh` if unsure. **Workspace** (`workspace/ads/`) is always relative to the user's current project directory, never inside `<kit>`.
 
 ## Why this skill exists
 
@@ -26,9 +28,9 @@ Half the time, it's a tracking failure. Conflating the two wastes months.
 This skill separates them.
 
 Read first:
-- `google-ads/references/operator-thesis.md`
-- `google-ads/references/tracking-playbook.md`
-- `google-ads/references/structure-playbook.md`
+- `<kit>/references/operator-thesis.md`
+- `<kit>/references/tracking-playbook.md`
+- `<kit>/references/structure-playbook.md`
 
 Read workspace if available:
 - `workspace/ads/account.md`
@@ -281,7 +283,7 @@ After running both forks, produce a clear classification:
 **Symptoms:** Low/zero conversions, but page looks fine, form works, users seem to engage
 **Diagnosis:** Tag not firing, wrong conversion action, GCLID stripped, cross-domain break
 **Action:** Fix tracking → then reassess conversion rate with clean data
-**Draft type:** Tracking fix (use `drafts/templates/tracking-draft.md`)
+**Draft type:** Tracking fix (use `<kit>/drafts/templates/tracking-draft.md`)
 
 ### Scenario 2: UX/Path Problem (Tracking Is Fine)
 **Symptoms:** Tracking verified clean, but conversion rate is genuinely low

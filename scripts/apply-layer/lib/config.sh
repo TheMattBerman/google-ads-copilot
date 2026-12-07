@@ -1,61 +1,32 @@
 #!/usr/bin/env bash
-# config.sh — Shared configuration for the apply layer
+# config.sh — Shared configuration for the apply layer and read helpers.
 #
-# Source this file from all apply-layer scripts.
-# Single source of truth for API version, base URL, and common settings.
+# Single source of truth for the Google Ads REST API version and limits.
 
-# Google Ads REST API version
-# Updated 2026-03-15: v18 sunset (404), v19 unstable (500), v20 confirmed working
-GADS_API_VERSION="v20"
-GADS_API_BASE="https://googleads.googleapis.com/${GADS_API_VERSION}"
+if [ -n "${_GADS_CONFIG_LOADED:-}" ]; then
+  return 0 2>/dev/null || true
+fi
+_GADS_CONFIG_LOADED=1
 
-# Rate limiting
-GADS_MUTATION_DELAY_MS=500    # Delay between mutations (milliseconds)
-GADS_MAX_ACTIONS_PER_SESSION=50
+# shellcheck source=../../lib/env.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../lib/env.sh"
 
-# Token cache location
-GADS_TOKEN_CACHE="/tmp/gads-copilot-token.json"
+# Google Ads REST API version.
+# v26 released 2026-10-14, sunset Nov 2027 (https://developers.google.com/google-ads/api/docs/sunset-dates). Bump at least every 6 months.
+# The committed sunset table lives in data/api-versions.json; scripts/check-api-version.sh watches it.
+GADS_API_VERSION="${GADS_API_VERSION:-v26}"
+if ! printf '%s' "$GADS_API_VERSION" | grep -Eq '^v[0-9]+$'; then
+  echo "ERROR: GADS_API_VERSION must look like v26 (got '${GADS_API_VERSION}')" >&2
+  exit 2
+fi
+GADS_API_BASE="${GADS_API_BASE:-https://googleads.googleapis.com/${GADS_API_VERSION}}"
 
-# Escape a string for safe use in GAQL WHERE clauses
-# Handles single quotes by doubling them (GAQL escaping)
-_gaql_escape() {
-  local input="$1"
-  echo "${input//\'/\'\'}"
-}
-
-# Portable ISO-8601 timestamp helper.
-gads_now_iso() {
-  if date -Iseconds >/dev/null 2>&1; then
-    date -Iseconds
-  else
-    date +"%Y-%m-%dT%H:%M:%S%z" | sed -E 's/([0-9]{2})([0-9]{2})$/\1:\2/'
-  fi
-}
-
-# Parse an ISO-8601 timestamp to epoch seconds across GNU/BSD date.
-gads_epoch_from_iso() {
-  local timestamp="$1"
-  local bsd_timestamp
-
-  bsd_timestamp=$(printf '%s\n' "$timestamp" | sed -E 's/Z$/+0000/; s/([+-][0-9]{2}):([0-9]{2})$/\1\2/')
-
-  if date -d "$timestamp" +%s >/dev/null 2>&1; then
-    date -d "$timestamp" +%s
-    return 0
-  fi
-
-  if date -j -f "%Y-%m-%dT%H:%M:%S%z" "$bsd_timestamp" +%s >/dev/null 2>&1; then
-    date -j -f "%Y-%m-%dT%H:%M:%S%z" "$bsd_timestamp" +%s
-    return 0
-  fi
-
-  if date -j -f "%Y-%m-%dT%H:%M:%S" "$timestamp" +%s >/dev/null 2>&1; then
-    date -j -f "%Y-%m-%dT%H:%M:%S" "$timestamp" +%s
-    return 0
-  fi
-
-  echo 0
-}
+# Limits
+GADS_MAX_ACTIONS_PER_SESSION="${GADS_MAX_ACTIONS_PER_SESSION:-50}"
+# shellcheck disable=SC2034  # used by lib/plan.sh and the apply scripts
+GADS_PLAN_TTL_SECONDS=900          # plans expire 15 minutes after creation
+# shellcheck disable=SC2034
+GADS_MUTATION_DELAY_SECONDS="0.5"  # pause between live mutations (skipped in mock mode)
 
 # Read the value of the first markdown bullet matching "- Key: Value".
 gads_markdown_field() {

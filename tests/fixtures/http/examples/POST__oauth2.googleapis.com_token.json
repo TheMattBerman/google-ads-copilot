@@ -1,0 +1,7 @@
+{
+ "http_code": 200,
+ "body": {
+  "access_token": "EXAMPLE-ACCESS-TOKEN",
+  "expires_in": 3600
+ }
+}

@@ -1,14 +1,17 @@
 ---
 name: google-ads
 description: >
-  Google Ads operator system for search-term analysis, intent mapping, wasted spend control,
-  account structure decisions, tracking diagnostics, RSA generation, budget review,
-  account planning, and full-account audits. Supports live API data (connected mode via
-  google-ads-mcp) or manual exports (export mode). Produces draft actions for human review.
+  Google Ads operator for search-term analysis, intent mapping, wasted spend, account
+  structure, tracking diagnostics, RSA copy, budgets, account planning, and full audits.
+  Use whenever the user asks about a Google Ads account or pastes Google Ads data. Works
+  with live data (google-ads-mcp) or exports, writes proposed actions as drafts, and
+  applies approved drafts only through the plan → confirm → commit apply layer.
 argument-hint: daily | search-terms | intent-map | negatives | tracking | structure | rsas | budget | plan | audit | landing-review | draft-summary | apply
 ---
 
 # Google Ads Copilot
+
+> **Kit files.** `<kit>` is the `google-ads` skill directory: `~/.claude/skills/google-ads` (Claude Code), `~/.codex/skills/google-ads` (Codex), or the repo root in a git checkout. Find it with `<kit>/scripts/gads-home.sh` if unsure. **Workspace** (`workspace/ads/`) is always relative to the user's current project directory, never inside `<kit>`.
 
 Google Ads is a language game disguised as a dashboard.
 
@@ -29,7 +32,7 @@ This system exists to fix that.
 ## Architecture: Read → Draft → Apply
 
 ```
-READ LAYER          →  DRAFT LAYER        →  APPLY LAYER (future)
+READ LAYER          →  DRAFT LAYER        →  APPLY LAYER
 Live data via MCP      Proposed actions       Controlled write-back
   or manual exports    in staging docs        after human approval
         ↕                    ↕                      ↕
@@ -38,7 +41,7 @@ Live data via MCP      Proposed actions       Controlled write-back
 
 - **Read:** Pull live data via `google-ads-mcp` MCP server (connected mode) or accept manual CSV/paste/screenshots (export mode).
 - **Draft:** When analysis produces actionable findings, write concrete proposed actions to `workspace/ads/drafts/` for human review.
-- **Apply:** Future — execute approved drafts via Google Ads API writes.
+- **Apply:** Live — approved drafts (with an `## Apply Manifest`) go through `plan` → the human confirms the code → `commit` → verify → audit, with undo. See the `google-ads-apply` skill.
 
 ## Commands
 | Command | Purpose |
@@ -56,7 +59,7 @@ Live data via MCP      Proposed actions       Controlled write-back
 | `/google-ads audit` | Full operator review across all major layers |
 | `/google-ads landing-review` | Diagnose landing page → conversion path (tracking vs UX) |
 | `/google-ads draft-summary` | Prioritized summary of all pending drafts |
-| `/google-ads apply` | Execute approved drafts (v1: negatives + pauses only) |
+| `/google-ads apply` | Plan, then commit after human confirmation: negatives, pauses, bounded budgets |
 
 ---
 
@@ -67,20 +70,23 @@ Every skill needs data. The system supports two modes. **Always determine the mo
 ### Step 1: Detect Mode
 
 **Connected mode** — preferred. The `google-ads-mcp` MCP server is configured and accessible.
-- Test: call `list_accessible_customers` via MCP. If it returns customer IDs, you're connected.
-- Data: pull live account data using GAQL queries via the MCP `search` tool.
-- See `data/gaql-recipes.md` for query templates per skill.
+- Test: call the `customers_list_accessible_customers` tool. If it returns customer IDs, you're connected.
+- Data: pull live account data with GAQL through the `search_search` tool.
+- Hosts may show these with a server prefix (e.g. `mcp__google-ads-mcp__search_search`). Match on the suffix. If only the old unprefixed tools exist (a plain `search`, and the customer-listing tool without its `customers_` prefix), you're on an old server; tell the user to update to `google-ads-mcp==0.0.6` (see `<kit>/data/mcp-config.md`).
+- Use `metadata_get_resource_metadata` before querying an unfamiliar resource instead of guessing fields.
+- The kit's tools config enables only read namespaces. Never write through MCP; writes go only through the apply layer.
+- See `<kit>/data/gaql-recipes.md` for query templates per skill.
 
 **Export mode** — fallback. No MCP server, or user explicitly provides exported data.
 - User pastes CSV, screenshots, or text from Google Ads UI.
-- See `data/export-formats.md` for recommended export formats per skill.
+- See `<kit>/data/export-formats.md` for recommended export formats per skill.
 - All analysis still works — just with static data instead of live queries.
 
 ### Step 2: Identify Account
 
 In connected mode:
 ```
-MCP call: list_accessible_customers
+MCP call: customers_list_accessible_customers
 → Returns customer IDs and names
 → If multiple accounts, ask user which one (or use workspace/ads/account.md if set)
 ```
@@ -91,13 +97,16 @@ In export mode:
 
 ### Step 3: Pull Data
 
-Each skill has specific GAQL queries (documented in its own SKILL.md and in `data/gaql-recipes.md`).
+Each skill has specific GAQL queries (documented in its own SKILL.md and in `<kit>/data/gaql-recipes.md`).
 
 **MCP call pattern:**
 ```
-Tool: search (on google-ads-mcp MCP server)
-Arguments: { "customer_id": "1234567890", "query": "<GAQL query>" }
+Tool: search_search (on the google-ads-mcp MCP server)
+Arguments: { "customer_id": "1234567890", "resource": "campaign",
+             "fields": ["campaign.id", "campaign.name", "metrics.cost_micros"],
+             "conditions": ["segments.date DURING LAST_30_DAYS"], "orderings": ["metrics.cost_micros DESC"], "limit": 500 }
 ```
+The tool takes the GAQL pieces as structured arguments (`customer_id, fields, resource, conditions, orderings, limit`); the recipes in `<kit>/data/gaql-recipes.md` map onto them directly.
 
 **GAQL notes:**
 - All `cost_micros` values: 1,000,000 = $1.00 — convert for display
@@ -137,7 +146,7 @@ At the start of every analysis, state which mode is active:
 
 or
 
-> **Mode: Export** — analyzing provided data. For live access, configure the `google-ads-mcp` MCP server (see `data/mcp-config.md`).
+> **Mode: Export** — analyzing provided data. For live access, configure the `google-ads-mcp` MCP server (see `<kit>/data/mcp-config.md`).
 
 ---
 
@@ -157,12 +166,12 @@ When analysis produces **actionable findings**, skills write draft documents for
 
 ### Draft mechanics
 
-1. **Choose the right template** from `drafts/templates/` (negative-draft.md, structure-draft.md, budget-draft.md, rsa-draft.md, tracking-draft.md)
+1. **Choose the right template** from `<kit>/drafts/templates/` (negative-draft.md, structure-draft.md, budget-draft.md, rsa-draft.md, tracking-draft.md)
 2. **Derive the account slug** from `workspace/ads/account.md` — lowercase, ASCII, hyphenated, 2-3 words max; fall back to CID if needed
 3. **Write the draft** to `workspace/ads/drafts/YYYY-MM-DD-[account-slug]-[type].md`
 4. **Update the index** at `workspace/ads/drafts/_index.md`
 5. **If one audit run creates 2+ drafts, also write** `workspace/ads/drafts/_batch-YYYY-MM-DD-[account-slug].md` as the durable audit packet for that run
-6. **Announce the draft** in the analysis output: "Draft created: `workspace/ads/drafts/2026-03-14-east-coast-negatives.md` — 8 negative keywords for Campaign X"
+6. **Announce the draft** in the analysis output: "Draft created: `workspace/ads/drafts/2026-03-14-acme-plumbing-negatives.md` — 8 negative keywords for Campaign X"
 
 ### Draft quality bar
 - Every proposed action must have: target, detail, risk, reversibility
@@ -225,17 +234,17 @@ Key files:
 
 ## Reference files
 Load on demand (only the ones relevant to the current skill):
-- `google-ads/references/operator-thesis.md`
-- `google-ads/references/intent-map.md`
-- `google-ads/references/query-patterns.md`
-- `google-ads/references/negatives-playbook.md`
-- `google-ads/references/tracking-playbook.md`
-- `google-ads/references/structure-playbook.md`
-- `google-ads/references/rsa-playbook.md`
-- `google-ads/references/budget-playbook.md`
-- `google-ads/references/deliverable-templates.md`
-- `google-ads/references/benchmarks.md`
-- `google-ads/references/landing-page-playbook.md`
+- `<kit>/references/operator-thesis.md`
+- `<kit>/references/intent-map.md`
+- `<kit>/references/query-patterns.md`
+- `<kit>/references/negatives-playbook.md`
+- `<kit>/references/tracking-playbook.md`
+- `<kit>/references/structure-playbook.md`
+- `<kit>/references/rsa-playbook.md`
+- `<kit>/references/budget-playbook.md`
+- `<kit>/references/deliverable-templates.md`
+- `<kit>/references/benchmarks.md`
+- `<kit>/references/landing-page-playbook.md`
 
 ## Routing logic
 ### connect
@@ -278,7 +287,7 @@ Use when the user says "the landing page isn't converting" or wants to understan
 Use when the user wants to review pending drafts, prioritize what to apply, or understand the recommended implementation sequence. Reads all pending drafts, classifies by priority/impact/risk, maps dependencies, and produces a single prioritized backlog snapshot at `workspace/ads/drafts/_summary.md`. Do not reuse `_summary.md` as the audit-run packet; that role belongs to `_batch-*.md`.
 
 ### apply
-Use when the user wants to execute an approved draft. **v1 scope: add negative keywords and pause keywords/ad groups ONLY.** Shows a dry run, requires explicit confirmation, executes via Google Ads API, verifies changes, and writes an audit trail. See `APPLY-LAYER.md` for the full design. See `skills/google-ads-apply/SKILL.md` for the execution protocol.
+Use when the user wants to execute an approved draft or undo a change. Scope: campaign/ad-group negatives, keyword/ad-group pauses, and bounded campaign daily budgets. Runs `plan` (validateOnly, no changes), shows the table and a confirm code, and runs `commit` only after the human confirms that code in the conversation; then verifies and writes the audit trail. See `<kit>/APPLY-LAYER.md` and the `google-ads-apply` skill.
 
 ## Hard Rules
 - Never recommend negatives recklessly
@@ -288,7 +297,7 @@ Use when the user wants to execute an approved draft. **v1 scope: add negative k
 - Always separate findings from confidence when data is partial
 - **Always announce the data mode (connected/export) at the start**
 - **Always produce drafts when findings are actionable — do not leave actions buried in prose**
-- **Never write to the live account — all actions go through the draft → approve → apply pipeline**
+- **Never write to the live account except through the apply layer's plan → human-confirmed commit flow**
 
 ## Deliverable Style
 Every deliverable should end with decisions, not just observations.

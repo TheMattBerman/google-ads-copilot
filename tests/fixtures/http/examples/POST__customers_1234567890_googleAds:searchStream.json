@@ -1,0 +1,496 @@
+{
+ "routes": [
+  {
+   "match": [
+    "FROM campaign WHERE campaign.name = 'Search - Core'"
+   ],
+   "response": {
+    "http_code": 200,
+    "body": [
+     {
+      "results": [
+       {
+        "campaign": {
+         "resourceName": "customers/1234567890/campaigns/111",
+         "id": "111",
+         "name": "Search - Core",
+         "status": "ENABLED"
+        },
+        "campaignBudget": {
+         "resourceName": "customers/1234567890/campaignBudgets/9001",
+         "amountMicros": "60000000",
+         "explicitlyShared": false
+        }
+       }
+      ],
+      "fieldMask": "x",
+      "requestId": "req-example"
+     }
+    ]
+   }
+  },
+  {
+   "match": [
+    "FROM campaign WHERE campaign.name = 'Search - Emergency'"
+   ],
+   "response": {
+    "http_code": 200,
+    "body": [
+     {
+      "results": [
+       {
+        "campaign": {
+         "resourceName": "customers/1234567890/campaigns/222",
+         "id": "222",
+         "name": "Search - Emergency",
+         "status": "ENABLED"
+        },
+        "campaignBudget": {
+         "resourceName": "customers/1234567890/campaignBudgets/9002",
+         "amountMicros": "50000000",
+         "explicitlyShared": false
+        }
+       }
+      ],
+      "fieldMask": "x",
+      "requestId": "req-example"
+     }
+    ]
+   }
+  },
+  {
+   "match": [
+    "FROM campaign WHERE campaign.name"
+   ],
+   "response": {
+    "http_code": 200,
+    "body": []
+   }
+  },
+  {
+   "match": [
+    "FROM ad_group WHERE campaign.id = 111 AND ad_group.name = 'Drain Cleaning'"
+   ],
+   "response": {
+    "http_code": 200,
+    "body": [
+     {
+      "results": [
+       {
+        "adGroup": {
+         "resourceName": "customers/1234567890/adGroups/333",
+         "id": "333",
+         "name": "Drain Cleaning",
+         "status": "ENABLED"
+        }
+       }
+      ],
+      "fieldMask": "x",
+      "requestId": "req-example"
+     }
+    ]
+   }
+  },
+  {
+   "match": [
+    "FROM ad_group WHERE campaign.id"
+   ],
+   "response": {
+    "http_code": 200,
+    "body": []
+   }
+  },
+  {
+   "match": [
+    "FROM ad_group_criterion WHERE ad_group.id = 333",
+    "keyword.text = 'plumbing'",
+    "match_type = 'BROAD'"
+   ],
+   "response": {
+    "http_code": 200,
+    "body": [
+     {
+      "results": [
+       {
+        "adGroupCriterion": {
+         "resourceName": "customers/1234567890/adGroupCriteria/333~555",
+         "criterionId": "555",
+         "status": "ENABLED"
+        }
+       }
+      ],
+      "fieldMask": "x",
+      "requestId": "req-example"
+     }
+    ]
+   }
+  },
+  {
+   "match": [
+    "FROM ad_group_criterion WHERE ad_group.id"
+   ],
+   "response": {
+    "http_code": 200,
+    "body": []
+   }
+  },
+  {
+   "match": [
+    "FROM campaign_criterion WHERE campaign.id = 111",
+    "keyword.text = 'free'"
+   ],
+   "response": {
+    "http_code": 200,
+    "body": [
+     {
+      "results": [
+       {
+        "campaignCriterion": {
+         "resourceName": "customers/1234567890/campaignCriteria/111~777"
+        }
+       }
+      ],
+      "fieldMask": "x",
+      "requestId": "req-example"
+     }
+    ]
+   }
+  },
+  {
+   "match": [
+    "FROM campaign_criterion WHERE campaign.id"
+   ],
+   "response": {
+    "http_code": 200,
+    "body": []
+   }
+  },
+  {
+   "match": [
+    "campaign_criterion.resource_name = 'customers/1234567890/campaignCriteria/111~9101'"
+   ],
+   "response": {
+    "sequence": [
+     {
+      "http_code": 200,
+      "body": [
+       {
+        "results": [
+         {
+          "campaignCriterion": {
+           "resourceName": "customers/1234567890/campaignCriteria/111~9101",
+           "status": "ENABLED"
+          }
+         }
+        ],
+        "fieldMask": "x",
+        "requestId": "req-example"
+       }
+      ]
+     },
+     {
+      "http_code": 200,
+      "body": [
+       {
+        "results": [
+         {
+          "campaignCriterion": {
+           "resourceName": "customers/1234567890/campaignCriteria/111~9101",
+           "status": "ENABLED"
+          }
+         }
+        ],
+        "fieldMask": "x",
+        "requestId": "req-example"
+       }
+      ]
+     },
+     {
+      "http_code": 200,
+      "body": [
+       {
+        "results": [
+         {
+          "campaignCriterion": {
+           "resourceName": "customers/1234567890/campaignCriteria/111~9101",
+           "status": "ENABLED"
+          }
+         }
+        ],
+        "fieldMask": "x",
+        "requestId": "req-example"
+       }
+      ]
+     },
+     {
+      "http_code": 200,
+      "body": []
+     }
+    ]
+   }
+  },
+  {
+   "match": [
+    "campaign_criterion.resource_name = 'customers/1234567890/campaignCriteria/111~9102'"
+   ],
+   "response": {
+    "sequence": [
+     {
+      "http_code": 200,
+      "body": [
+       {
+        "results": [
+         {
+          "campaignCriterion": {
+           "resourceName": "customers/1234567890/campaignCriteria/111~9102",
+           "status": "ENABLED"
+          }
+         }
+        ],
+        "fieldMask": "x",
+        "requestId": "req-example"
+       }
+      ]
+     },
+     {
+      "http_code": 200,
+      "body": [
+       {
+        "results": [
+         {
+          "campaignCriterion": {
+           "resourceName": "customers/1234567890/campaignCriteria/111~9102",
+           "status": "ENABLED"
+          }
+         }
+        ],
+        "fieldMask": "x",
+        "requestId": "req-example"
+       }
+      ]
+     },
+     {
+      "http_code": 200,
+      "body": [
+       {
+        "results": [
+         {
+          "campaignCriterion": {
+           "resourceName": "customers/1234567890/campaignCriteria/111~9102",
+           "status": "ENABLED"
+          }
+         }
+        ],
+        "fieldMask": "x",
+        "requestId": "req-example"
+       }
+      ]
+     },
+     {
+      "http_code": 200,
+      "body": []
+     }
+    ]
+   }
+  },
+  {
+   "match": [
+    "campaign_criterion.resource_name = 'customers/1234567890/campaignCriteria/111~9103'"
+   ],
+   "response": {
+    "sequence": [
+     {
+      "http_code": 200,
+      "body": [
+       {
+        "results": [
+         {
+          "campaignCriterion": {
+           "resourceName": "customers/1234567890/campaignCriteria/111~9103",
+           "status": "ENABLED"
+          }
+         }
+        ],
+        "fieldMask": "x",
+        "requestId": "req-example"
+       }
+      ]
+     },
+     {
+      "http_code": 200,
+      "body": [
+       {
+        "results": [
+         {
+          "campaignCriterion": {
+           "resourceName": "customers/1234567890/campaignCriteria/111~9103",
+           "status": "ENABLED"
+          }
+         }
+        ],
+        "fieldMask": "x",
+        "requestId": "req-example"
+       }
+      ]
+     },
+     {
+      "http_code": 200,
+      "body": [
+       {
+        "results": [
+         {
+          "campaignCriterion": {
+           "resourceName": "customers/1234567890/campaignCriteria/111~9103",
+           "status": "ENABLED"
+          }
+         }
+        ],
+        "fieldMask": "x",
+        "requestId": "req-example"
+       }
+      ]
+     },
+     {
+      "http_code": 200,
+      "body": []
+     }
+    ]
+   }
+  },
+  {
+   "match": [
+    "ad_group_criterion.resource_name = 'customers/1234567890/adGroupCriteria/333~555'"
+   ],
+   "response": {
+    "sequence": [
+     {
+      "http_code": 200,
+      "body": [
+       {
+        "results": [
+         {
+          "adGroupCriterion": {
+           "resourceName": "customers/1234567890/adGroupCriteria/333~555",
+           "criterionId": "555",
+           "status": "ENABLED"
+          }
+         }
+        ],
+        "fieldMask": "x",
+        "requestId": "req-example"
+       }
+      ]
+     },
+     {
+      "http_code": 200,
+      "body": [
+       {
+        "results": [
+         {
+          "adGroupCriterion": {
+           "resourceName": "customers/1234567890/adGroupCriteria/333~555",
+           "criterionId": "555",
+           "status": "PAUSED"
+          }
+         }
+        ],
+        "fieldMask": "x",
+        "requestId": "req-example"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "match": [
+    "campaign_budget.resource_name = 'customers/1234567890/campaignBudgets/9002'"
+   ],
+   "response": {
+    "sequence": [
+     {
+      "http_code": 200,
+      "body": [
+       {
+        "results": [
+         {
+          "campaignBudget": {
+           "resourceName": "customers/1234567890/campaignBudgets/9002",
+           "amountMicros": "50000000",
+           "explicitlyShared": false
+          }
+         }
+        ],
+        "fieldMask": "x",
+        "requestId": "req-example"
+       }
+      ]
+     },
+     {
+      "http_code": 200,
+      "body": [
+       {
+        "results": [
+         {
+          "campaignBudget": {
+           "resourceName": "customers/1234567890/campaignBudgets/9002",
+           "amountMicros": "55000000",
+           "explicitlyShared": false
+          }
+         }
+        ],
+        "fieldMask": "x",
+        "requestId": "req-example"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "match": [
+    "campaign_budget.resource_name = 'customers/1234567890/campaignBudgets/9001'"
+   ],
+   "response": {
+    "sequence": [
+     {
+      "http_code": 200,
+      "body": [
+       {
+        "results": [
+         {
+          "campaignBudget": {
+           "resourceName": "customers/1234567890/campaignBudgets/9001",
+           "amountMicros": "60000000",
+           "explicitlyShared": false
+          }
+         }
+        ],
+        "fieldMask": "x",
+        "requestId": "req-example"
+       }
+      ]
+     },
+     {
+      "http_code": 200,
+      "body": [
+       {
+        "results": [
+         {
+          "campaignBudget": {
+           "resourceName": "customers/1234567890/campaignBudgets/9001",
+           "amountMicros": "55000000",
+           "explicitlyShared": false
+          }
+         }
+        ],
+        "fieldMask": "x",
+        "requestId": "req-example"
+       }
+      ]
+     }
+    ]
+   }
+  }
+ ]
+}

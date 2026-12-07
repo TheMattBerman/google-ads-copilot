@@ -1,6 +1,8 @@
 # GAQL Recipes — Google Ads Copilot
 
-Standard queries for each skill's data needs. All queries go through the `search` tool on the `google-ads-mcp` MCP server.
+Standard queries for each skill's data needs. In connected mode they go through the `search_search` tool on the `google-ads-mcp` server (0.0.6; hosts may show it with a prefix such as `mcp__google-ads-mcp__search_search` — match on the suffix). The kit's helper scripts run the same GAQL over REST via `<kit>/scripts/lib/gaql.sh`.
+
+Use `metadata_get_resource_metadata` before querying an unfamiliar resource instead of guessing fields. If only the old unprefixed tools (a plain `search`, and the customer-listing tool without its `customers_` prefix) exist, the server is outdated — ask the user to update it (see `<kit>/data/mcp-config.md`).
 
 **Reference:** https://developers.google.com/google-ads/api/docs/query/overview
 
@@ -452,7 +454,7 @@ Always note which range was used in the output. See the main skill's Date Range 
 
 ### MCP Call Format
 
-The `google-ads-mcp` MCP server uses structured parameters, not raw GAQL:
+The `search_search` tool takes structured parameters, not raw GAQL:
 
 ```json
 {
@@ -465,4 +467,4 @@ The `google-ads-mcp` MCP server uses structured parameters, not raw GAQL:
 }
 ```
 
-Use `--output raw` with mcporter to see all results (default shows only the first).
+Ask for every row you need (`limit`); hosts may truncate long tool output, so prefer narrower queries over huge ones.

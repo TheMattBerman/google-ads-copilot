@@ -1,19 +1,22 @@
 ---
 name: google-ads-structure
 description: >
-  Recommend Google Ads campaign and ad group structure based on intent separation,
-  routing problems, brand/non-brand boundaries, competitor isolation, and landing-page fit.
-  Pulls live data via MCP or works with manual exports. Produces structure drafts.
+  Recommend Google Ads campaign and ad group structure based on intent separation, routing
+  problems, brand/non-brand boundaries, competitor isolation, and landing-page fit. Uses
+  live data (google-ads-mcp) or works with manual exports. Produces structure drafts. Use
+  when the user asks how campaigns or ad groups should be organized.
 ---
 
 # Google Ads Structure
 
+> **Kit files.** `<kit>` is the `google-ads` skill directory: `~/.claude/skills/google-ads` (Claude Code), `~/.codex/skills/google-ads` (Codex), or the repo root in a git checkout. Find it with `<kit>/scripts/gads-home.sh` if unsure. **Workspace** (`workspace/ads/`) is always relative to the user's current project directory, never inside `<kit>`.
+
 Read first:
-- `google-ads/references/operator-thesis.md`
-- `google-ads/references/intent-map.md`
-- `google-ads/references/query-patterns.md`
-- `google-ads/references/structure-playbook.md`
-- `google-ads/references/deliverable-templates.md`
+- `<kit>/references/operator-thesis.md`
+- `<kit>/references/intent-map.md`
+- `<kit>/references/query-patterns.md`
+- `<kit>/references/structure-playbook.md`
+- `<kit>/references/deliverable-templates.md`
 
 Read workspace if available:
 - `workspace/ads/account.md`
@@ -85,7 +88,7 @@ ORDER BY metrics.cost_micros DESC
 LIMIT 300
 ```
 
-See `data/gaql-recipes.md` for additional queries.
+See `<kit>/data/gaql-recipes.md` for additional queries.
 
 ### Export Mode (no MCP)
 
@@ -116,11 +119,15 @@ Ask the user for:
 ### Structure Draft
 **Trigger:** Analysis identifies intent mixing with measurable performance impact.
 
-Create using `drafts/templates/structure-draft.md`:
+Create using `<kit>/drafts/templates/structure-draft.md`:
 - Write to `workspace/ads/drafts/YYYY-MM-DD-[account-slug]-structure.md`
 - Specify: current state, proposed state, keywords to move, budget impact, risk, reversibility
 - Note dependencies on other drafts (e.g., "Add negatives first to prevent traffic bleed during restructure")
 - Update `workspace/ads/drafts/_index.md`
+
+Structure drafts themselves are not apply-eligible. If the restructure includes pausing keywords or ad groups, put those in a separate pause draft from `<kit>/drafts/templates/pause-draft.md`.
+
+**Apply Manifest (required for apply-eligible drafts).** Negative, pause, and budget drafts must end with the template's `## Apply Manifest` JSON block (schema `0.3`): the real customer ID, one action per change, and campaign / ad group names, keyword text, and match types exactly as they appear in the account. Leave `approved_by` / `approved_at` as placeholders — only the human approves. `gads-apply.sh plan` reads only the manifest, so keep it consistent with the prose. Schema: `<kit>/drafts/ACTION-MANIFEST.md`.
 
 ### Always update workspace memory:
 - `workspace/ads/findings.md` — structural observations

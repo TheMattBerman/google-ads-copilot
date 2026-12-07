@@ -1,20 +1,23 @@
 ---
 name: google-ads-budget
 description: >
-  Review Google Ads budget allocation and scaling decisions based on signal quality,
-  intent clarity, tracking confidence, and structural health. Pulls live data via MCP
-  or works with manual exports. Produces budget reallocation drafts.
+  Review Google Ads budget allocation and scaling decisions based on signal quality, intent
+  clarity, tracking confidence, and structural health. Uses live data (google-ads-mcp) or
+  works with manual exports. Produces budget reallocation drafts. Use when the user asks
+  whether to raise, cut, or shift Google Ads budgets.
 ---
 
 # Google Ads Budget
 
+> **Kit files.** `<kit>` is the `google-ads` skill directory: `~/.claude/skills/google-ads` (Claude Code), `~/.codex/skills/google-ads` (Codex), or the repo root in a git checkout. Find it with `<kit>/scripts/gads-home.sh` if unsure. **Workspace** (`workspace/ads/`) is always relative to the user's current project directory, never inside `<kit>`.
+
 Read first:
-- `google-ads/references/operator-thesis.md`
-- `google-ads/references/intent-map.md`
-- `google-ads/references/tracking-playbook.md`
-- `google-ads/references/structure-playbook.md`
-- `google-ads/references/budget-playbook.md`
-- `google-ads/references/deliverable-templates.md`
+- `<kit>/references/operator-thesis.md`
+- `<kit>/references/intent-map.md`
+- `<kit>/references/tracking-playbook.md`
+- `<kit>/references/structure-playbook.md`
+- `<kit>/references/budget-playbook.md`
+- `<kit>/references/deliverable-templates.md`
 
 Read workspace if available:
 - `workspace/ads/account.md`
@@ -81,7 +84,7 @@ WHERE conversion_action.status = 'ENABLED'
 ORDER BY metrics.conversions DESC
 ```
 
-See `data/gaql-recipes.md` for additional queries.
+See `<kit>/data/gaql-recipes.md` for additional queries.
 
 ### Date Range Fallback
 
@@ -115,12 +118,14 @@ Ask the user for:
 ### Budget Reallocation Draft
 **Trigger:** Analysis identifies campaigns where budget is clearly misallocated (strong campaign starved while weak campaign overfunded), AND tracking confidence is at least Medium.
 
-Create using `drafts/templates/budget-draft.md`:
+Create using `<kit>/drafts/templates/budget-draft.md`:
 - Write to `workspace/ads/drafts/YYYY-MM-DD-[account-slug]-budget-realloc.md`
 - Include: current daily budget, proposed daily budget, change amount, reason, expected impact
 - Show net budget change (budget-neutral reallocation vs. total spend change)
 - Note tracking confidence gate
 - Update `workspace/ads/drafts/_index.md`
+
+**Apply Manifest (required for apply-eligible drafts).** Negative, pause, and budget drafts must end with the template's `## Apply Manifest` JSON block (schema `0.3`): the real customer ID, one action per change, and campaign / ad group names, keyword text, and match types exactly as they appear in the account. Leave `approved_by` / `approved_at` as placeholders — only the human approves. `gads-apply.sh plan` reads only the manifest, so keep it consistent with the prose. Schema: `<kit>/drafts/ACTION-MANIFEST.md`.
 
 ### Blocking conditions
 Do **not** produce a budget draft if:

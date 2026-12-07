@@ -1,0 +1,446 @@
+{
+  "routes": [
+    {
+      "match": [
+        "FROM campaign WHERE campaign.name = 'Brand Search'"
+      ],
+      "response": {
+        "http_code": 200,
+        "body": [
+          {
+            "results": [
+              {
+                "campaign": {
+                  "resourceName": "customers/1234567890/campaigns/111",
+                  "id": "111",
+                  "name": "Brand Search",
+                  "status": "ENABLED"
+                },
+                "campaignBudget": {
+                  "resourceName": "customers/1234567890/campaignBudgets/9001",
+                  "amountMicros": "50000000",
+                  "explicitlyShared": false
+                }
+              }
+            ],
+            "fieldMask": "x",
+            "requestId": "req-search"
+          }
+        ]
+      }
+    },
+    {
+      "match": [
+        "FROM campaign WHERE campaign.name = 'Generic Search'"
+      ],
+      "response": {
+        "http_code": 200,
+        "body": [
+          {
+            "results": [
+              {
+                "campaign": {
+                  "resourceName": "customers/1234567890/campaigns/222",
+                  "id": "222",
+                  "name": "Generic Search",
+                  "status": "ENABLED"
+                },
+                "campaignBudget": {
+                  "resourceName": "customers/1234567890/campaignBudgets/9002",
+                  "amountMicros": "60000000",
+                  "explicitlyShared": false
+                }
+              }
+            ],
+            "fieldMask": "x",
+            "requestId": "req-search"
+          }
+        ]
+      }
+    },
+    {
+      "match": [
+        "FROM campaign WHERE campaign.name = 'Dup Campaign'"
+      ],
+      "response": {
+        "http_code": 200,
+        "body": [
+          {
+            "results": [
+              {
+                "campaign": {
+                  "resourceName": "customers/1234567890/campaigns/301",
+                  "id": "301",
+                  "name": "Dup Campaign",
+                  "status": "ENABLED"
+                },
+                "campaignBudget": {
+                  "resourceName": "customers/1234567890/campaignBudgets/9301",
+                  "amountMicros": "10000000",
+                  "explicitlyShared": false
+                }
+              },
+              {
+                "campaign": {
+                  "resourceName": "customers/1234567890/campaigns/302",
+                  "id": "302",
+                  "name": "Dup Campaign",
+                  "status": "ENABLED"
+                },
+                "campaignBudget": {
+                  "resourceName": "customers/1234567890/campaignBudgets/9302",
+                  "amountMicros": "10000000",
+                  "explicitlyShared": false
+                }
+              }
+            ],
+            "fieldMask": "x",
+            "requestId": "req-search"
+          }
+        ]
+      }
+    },
+    {
+      "match": [
+        "FROM campaign WHERE campaign.name = 'Server Error'"
+      ],
+      "response": {
+        "http_code": 500,
+        "body": {
+          "error": {
+            "code": 500,
+            "message": "Internal error encountered.",
+            "status": "INTERNAL",
+            "details": [
+              {
+                "@type": "type.googleapis.com/google.ads.googleads.v26.errors.GoogleAdsFailure",
+                "errors": [
+                  {
+                    "errorCode": {
+                      "internalError": "INTERNAL_ERROR"
+                    },
+                    "message": "An internal error has occurred."
+                  }
+                ],
+                "requestId": "req-500"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "match": [
+        "FROM campaign WHERE campaign.name"
+      ],
+      "response": {
+        "http_code": 200,
+        "body": []
+      }
+    },
+    {
+      "match": [
+        "FROM ad_group WHERE campaign.id = 111 AND ad_group.name = 'Core'"
+      ],
+      "response": {
+        "http_code": 200,
+        "body": [
+          {
+            "results": [
+              {
+                "adGroup": {
+                  "resourceName": "customers/1234567890/adGroups/333",
+                  "id": "333",
+                  "name": "Core",
+                  "status": "ENABLED"
+                }
+              }
+            ],
+            "fieldMask": "x",
+            "requestId": "req-search"
+          }
+        ]
+      }
+    },
+    {
+      "match": [
+        "FROM ad_group WHERE campaign.id = 111 AND ad_group.name = 'Legacy'"
+      ],
+      "response": {
+        "http_code": 200,
+        "body": [
+          {
+            "results": [
+              {
+                "adGroup": {
+                  "resourceName": "customers/1234567890/adGroups/444",
+                  "id": "444",
+                  "name": "Legacy",
+                  "status": "PAUSED"
+                }
+              }
+            ],
+            "fieldMask": "x",
+            "requestId": "req-search"
+          }
+        ]
+      }
+    },
+    {
+      "match": [
+        "FROM ad_group WHERE campaign.id"
+      ],
+      "response": {
+        "http_code": 200,
+        "body": []
+      }
+    },
+    {
+      "match": [
+        "FROM ad_group_criterion WHERE ad_group.id = 333",
+        "keyword.text = 'cheap widgets'",
+        "match_type = 'EXACT'"
+      ],
+      "response": {
+        "http_code": 200,
+        "body": [
+          {
+            "results": [
+              {
+                "adGroupCriterion": {
+                  "resourceName": "customers/1234567890/adGroupCriteria/333~555",
+                  "criterionId": "555",
+                  "status": "ENABLED"
+                }
+              }
+            ],
+            "fieldMask": "x",
+            "requestId": "req-search"
+          }
+        ]
+      }
+    },
+    {
+      "match": [
+        "FROM ad_group_criterion WHERE ad_group.id = 333",
+        "keyword.text = 'old widgets'",
+        "match_type = 'EXACT'"
+      ],
+      "response": {
+        "http_code": 200,
+        "body": [
+          {
+            "results": [
+              {
+                "adGroupCriterion": {
+                  "resourceName": "customers/1234567890/adGroupCriteria/333~556",
+                  "criterionId": "556",
+                  "status": "PAUSED"
+                }
+              }
+            ],
+            "fieldMask": "x",
+            "requestId": "req-search"
+          }
+        ]
+      }
+    },
+    {
+      "match": [
+        "FROM ad_group_criterion WHERE ad_group.id"
+      ],
+      "response": {
+        "http_code": 200,
+        "body": []
+      }
+    },
+    {
+      "match": [
+        "FROM campaign_criterion WHERE campaign.id = 111",
+        "keyword.text = 'free'"
+      ],
+      "response": {
+        "http_code": 200,
+        "body": [
+          {
+            "results": [
+              {
+                "campaignCriterion": {
+                  "resourceName": "customers/1234567890/campaignCriteria/111~777"
+                }
+              }
+            ],
+            "fieldMask": "x",
+            "requestId": "req-search"
+          }
+        ]
+      }
+    },
+    {
+      "match": [
+        "FROM campaign_criterion WHERE campaign.id"
+      ],
+      "response": {
+        "http_code": 200,
+        "body": []
+      }
+    },
+    {
+      "match": [
+        "FROM campaign_criterion WHERE campaign_criterion.resource_name"
+      ],
+      "response": {
+        "http_code": 200,
+        "body": [
+          {
+            "results": [
+              {
+                "campaignCriterion": {
+                  "resourceName": "customers/1234567890/campaignCriteria/111~9101",
+                  "status": "ENABLED"
+                }
+              }
+            ],
+            "fieldMask": "x",
+            "requestId": "req-search"
+          }
+        ]
+      }
+    },
+    {
+      "match": [
+        "FROM ad_group_criterion WHERE ad_group_criterion.resource_name = 'customers/1234567890/adGroupCriteria/333~555'"
+      ],
+      "response": {
+        "sequence": [
+          {
+            "http_code": 200,
+            "body": [
+              {
+                "results": [
+                  {
+                    "adGroupCriterion": {
+                      "resourceName": "customers/1234567890/adGroupCriteria/333~555",
+                      "criterionId": "555",
+                      "status": "ENABLED"
+                    }
+                  }
+                ],
+                "fieldMask": "x",
+                "requestId": "req-search"
+              }
+            ]
+          },
+          {
+            "http_code": 200,
+            "body": [
+              {
+                "results": [
+                  {
+                    "adGroupCriterion": {
+                      "resourceName": "customers/1234567890/adGroupCriteria/333~555",
+                      "criterionId": "555",
+                      "status": "PAUSED"
+                    }
+                  }
+                ],
+                "fieldMask": "x",
+                "requestId": "req-search"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "match": [
+        "FROM campaign_budget WHERE campaign_budget.resource_name = 'customers/1234567890/campaignBudgets/9001'"
+      ],
+      "response": {
+        "sequence": [
+          {
+            "http_code": 200,
+            "body": [
+              {
+                "results": [
+                  {
+                    "campaignBudget": {
+                      "resourceName": "customers/1234567890/campaignBudgets/9001",
+                      "amountMicros": "50000000",
+                      "explicitlyShared": false
+                    }
+                  }
+                ],
+                "fieldMask": "x",
+                "requestId": "req-search"
+              }
+            ]
+          },
+          {
+            "http_code": 200,
+            "body": [
+              {
+                "results": [
+                  {
+                    "campaignBudget": {
+                      "resourceName": "customers/1234567890/campaignBudgets/9001",
+                      "amountMicros": "55000000",
+                      "explicitlyShared": false
+                    }
+                  }
+                ],
+                "fieldMask": "x",
+                "requestId": "req-search"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "match": [
+        "FROM campaign_budget WHERE campaign_budget.resource_name = 'customers/1234567890/campaignBudgets/9002'"
+      ],
+      "response": {
+        "sequence": [
+          {
+            "http_code": 200,
+            "body": [
+              {
+                "results": [
+                  {
+                    "campaignBudget": {
+                      "resourceName": "customers/1234567890/campaignBudgets/9002",
+                      "amountMicros": "60000000",
+                      "explicitlyShared": false
+                    }
+                  }
+                ],
+                "fieldMask": "x",
+                "requestId": "req-search"
+              }
+            ]
+          },
+          {
+            "http_code": 200,
+            "body": [
+              {
+                "results": [
+                  {
+                    "campaignBudget": {
+                      "resourceName": "customers/1234567890/campaignBudgets/9002",
+                      "amountMicros": "55000000",
+                      "explicitlyShared": false
+                    }
+                  }
+                ],
+                "fieldMask": "x",
+                "requestId": "req-search"
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -1,24 +1,27 @@
 ---
 name: google-ads-plan
 description: >
-  Plan or rebuild a Google Ads account using business goals, offer structure, intent strategy,
-  and traffic segmentation logic. Pulls live data via MCP (for rebuilds) or works from scratch
-  (for new accounts).
+  Plan or rebuild a Google Ads account using business goals, offer structure, intent
+  strategy, and traffic segmentation logic. Uses live data (google-ads-mcp) (for rebuilds)
+  or works from scratch (for new accounts). Use when the user is launching a new account or
+  rebuilding an existing one.
 ---
 
 # Google Ads Plan
 
+> **Kit files.** `<kit>` is the `google-ads` skill directory: `~/.claude/skills/google-ads` (Claude Code), `~/.codex/skills/google-ads` (Codex), or the repo root in a git checkout. Find it with `<kit>/scripts/gads-home.sh` if unsure. **Workspace** (`workspace/ads/`) is always relative to the user's current project directory, never inside `<kit>`.
+
 This skill is for building from scratch or cleaning up a messy account before the mess compounds.
 
 Read first:
-- `google-ads/references/operator-thesis.md`
-- `google-ads/references/intent-map.md`
-- `google-ads/references/query-patterns.md`
-- `google-ads/references/structure-playbook.md`
-- `google-ads/references/rsa-playbook.md`
-- `google-ads/references/budget-playbook.md`
-- `google-ads/references/deliverable-templates.md`
-- `google-ads/references/benchmarks.md`
+- `<kit>/references/operator-thesis.md`
+- `<kit>/references/intent-map.md`
+- `<kit>/references/query-patterns.md`
+- `<kit>/references/structure-playbook.md`
+- `<kit>/references/rsa-playbook.md`
+- `<kit>/references/budget-playbook.md`
+- `<kit>/references/deliverable-templates.md`
+- `<kit>/references/benchmarks.md`
 
 Read workspace if available:
 - `workspace/ads/account.md`

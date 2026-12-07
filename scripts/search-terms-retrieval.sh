@@ -4,113 +4,96 @@ set -euo pipefail
 # Google Ads Copilot — Search Term Retrieval Ladder
 #
 # Shared retrieval subsystem for all search-term-dependent skills.
-# Implements the ladder defined in data/search-term-retrieval.md.
+# Implements the ladder defined in data/search-term-retrieval.md, calling the
+# Google Ads REST API (googleAds:searchStream) through scripts/lib/gaql.sh.
 #
 # Usage:
-#   source data/google-ads-mcp.test.env.sh
+#   source ~/.config/google-ads-copilot/env.sh
 #   ./scripts/search-terms-retrieval.sh <customer-id> [date-condition]
 #
-# Output: structured diagnostics + raw probe results per step.
-# See data/search-term-retrieval.md for the full spec.
+# Output: structured diagnostics + result rows (one JSON object per line) per step.
+# Read-only: this script never mutates anything.
 
-CID="${1:-}"
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck source=lib/gaql.sh
+source "$SCRIPT_DIR/lib/gaql.sh"
+
+CID="$(gads_normalize_cid "${1:-}")"
 DATE_CONDITION="${2:-}"
 MIN_SPEND_MICROS=5000000
 
-if [[ -z "$CID" ]]; then
+if [ -z "$CID" ]; then
   echo "Usage: $0 <customer-id> [date-condition]" >&2
   exit 1
 fi
 
-# --- date fallback chain ---
-# If no explicit date condition, try progressively wider windows.
-DATE_FALLBACK_CHAIN=(
-  "segments.date DURING LAST_30_DAYS"
-  "segments.date DURING LAST_14_DAYS"
-)
-# Note: LAST_90_DAYS and LAST_12_MONTHS are NOT valid GAQL DURING literals.
-# We use explicit BETWEEN ranges instead.
-TODAY=$(date +%Y-%m-%d)
-D90=$(date -d "90 days ago" +%Y-%m-%d 2>/dev/null || date -v-90d +%Y-%m-%d 2>/dev/null || echo "")
-D365=$(date -d "365 days ago" +%Y-%m-%d 2>/dev/null || date -v-365d +%Y-%m-%d 2>/dev/null || echo "")
-[[ -n "$D90" ]] && DATE_FALLBACK_CHAIN+=("segments.date BETWEEN '$D90' AND '$TODAY'")
-[[ -n "$D365" ]] && DATE_FALLBACK_CHAIN+=("segments.date BETWEEN '$D365' AND '$TODAY'")
-
-# If user provided an explicit date condition, use only that (no fallback).
-if [[ -n "$DATE_CONDITION" ]]; then
-  DATE_FALLBACK_CHAIN=("$DATE_CONDITION")
+# --- date fallback chain (one condition per line) ---
+# LAST_90_DAYS / LAST_12_MONTHS are not valid GAQL DURING literals, so the wider
+# windows use explicit BETWEEN ranges (GADS_NOW-aware for deterministic tests).
+if [ -n "$DATE_CONDITION" ]; then
+  DATE_FALLBACK_CHAIN="$DATE_CONDITION"
+else
+  TODAY=$(gads_today)
+  DATE_FALLBACK_CHAIN="segments.date DURING LAST_30_DAYS
+segments.date DURING LAST_14_DAYS
+segments.date BETWEEN '$(gads_date_days_ago 90)' AND '${TODAY}'
+segments.date BETWEEN '$(gads_date_days_ago 365)' AND '${TODAY}'"
 fi
 
 # --- helpers ---
 
-call() {
-  mcporter call "$1"
+ERR_FILE=$(mktemp "${TMPDIR:-/tmp}/gads-retrieval.XXXXXX")
+trap 'rm -f "$ERR_FILE"' EXIT
+
+# run_query GAQL → sets QROWS (JSON array). An API error is reported and
+# counts as zero rows; the offline guard (rc 3) aborts the whole run.
+QROWS="[]"
+run_query() {
+  local rc=0
+  QROWS=$(gaql_search "$CID" "$1" 2>"$ERR_FILE" </dev/null) || rc=$?
+  if [ "$rc" -eq 3 ]; then cat "$ERR_FILE" >&2; exit 3; fi
+  if [ "$rc" -ne 0 ]; then
+    LAST_QUERY_ERROR="$(sed 's/^GAQL error: //' "$ERR_FILE")"
+    echo "Query error: ${LAST_QUERY_ERROR}"
+    QROWS="[]"
+  fi
 }
 
-extract_field_values() {
-  local key="$1"
-  python3 -c 'import re, sys; key=sys.argv[1]; text=sys.stdin.read(); [print(m.group(2) if m.group(2) is not None else m.group(3)) for m in re.finditer(r"\"%s\":\s*(\"([^\"]*)\"|([0-9]+))" % re.escape(key), text)]' "$key"
-}
-
-count_rows() {
-  local key="$1"
-  python3 -c 'import re, sys; key=sys.argv[1]; text=sys.stdin.read(); print(len(re.findall(r"\"%s\":" % re.escape(key), text)))' "$key"
-}
-
-sum_numeric_field() {
-  local key="$1"
-  python3 -c 'import re, sys; key=sys.argv[1]; text=sys.stdin.read(); print(sum(int(m.group(1)) for m in re.finditer(r"\"%s\":\s*([0-9]+)" % re.escape(key), text)))' "$key"
-}
+row_count() { printf '%s' "$1" | jq 'length'; }
+sum_cost() { printf '%s' "$1" | jq '[.[] | (.metrics.costMicros // 0) | tonumber] | add // 0'; }
+print_rows() { printf '%s' "$1" | jq -c '.[]'; }
 
 format_micros_as_dollars() {
-  local micros="${1:-0}"
-  python3 -c 'import sys; micros=int(sys.argv[1]); print(f"${micros / 1_000_000:.2f}")' "$micros"
+  awk -v m="${1:-0}" 'BEGIN { printf "$%.2f\n", m / 1000000 }'
 }
 
 classify_campaign_type() {
-  # Handle both numeric (2, 10) and string (SEARCH, PERFORMANCE_MAX) enum values
-  local t="$1"
-  case "$t" in
+  case "$1" in
     2|SEARCH)           echo "search" ;;
     10|PERFORMANCE_MAX) echo "pmax" ;;
     *)                  echo "other" ;;
   esac
 }
 
-# --- query builders ---
+STV_FIELDS="search_term_view.search_term, search_term_view.status, campaign.name, ad_group.name, metrics.impressions, metrics.clicks, metrics.cost_micros, metrics.conversions, metrics.conversions_value, metrics.cost_per_conversion"
 
 query_account_wide() {
-  local dc="$1"
-  echo "google-ads-mcp.search(customer_id:\"$CID\",resource:\"search_term_view\",fields:[\"search_term_view.search_term\",\"search_term_view.status\",\"campaign.name\",\"ad_group.name\",\"metrics.impressions\",\"metrics.clicks\",\"metrics.cost_micros\",\"metrics.conversions\",\"metrics.conversions_value\",\"metrics.cost_per_conversion\"],conditions:[\"$dc\"],orderings:[\"metrics.cost_micros DESC\"],limit:500)"
+  echo "SELECT ${STV_FIELDS} FROM search_term_view WHERE $1 ORDER BY metrics.cost_micros DESC LIMIT 500"
 }
-
 query_search_only() {
-  local dc="$1"
-  echo "google-ads-mcp.search(customer_id:\"$CID\",resource:\"search_term_view\",fields:[\"search_term_view.search_term\",\"search_term_view.status\",\"campaign.name\",\"ad_group.name\",\"metrics.impressions\",\"metrics.clicks\",\"metrics.cost_micros\",\"metrics.conversions\",\"metrics.conversions_value\",\"metrics.cost_per_conversion\"],conditions:[\"$dc\",\"campaign.advertising_channel_type = 'SEARCH'\"],orderings:[\"metrics.cost_micros DESC\"],limit:500)"
+  echo "SELECT ${STV_FIELDS} FROM search_term_view WHERE $1 AND campaign.advertising_channel_type = 'SEARCH' ORDER BY metrics.cost_micros DESC LIMIT 500"
 }
-
 query_campaigns() {
-  local dc="$1"
-  echo "google-ads-mcp.search(customer_id:\"$CID\",resource:\"campaign\",fields:[\"campaign.id\",\"campaign.name\",\"campaign.advertising_channel_type\",\"campaign.status\",\"metrics.cost_micros\",\"metrics.clicks\",\"metrics.conversions\"],conditions:[\"$dc\"],orderings:[\"metrics.cost_micros DESC\"],limit:25)"
+  echo "SELECT campaign.id, campaign.name, campaign.advertising_channel_type, campaign.status, metrics.cost_micros, metrics.clicks, metrics.conversions FROM campaign WHERE $1 ORDER BY metrics.cost_micros DESC LIMIT 25"
 }
-
 query_campaign_scoped_classic() {
-  local dc="$1"
-  local campaign_id="$2"
-  local campaign_resource="customers/$CID/campaigns/$campaign_id"
-  echo "google-ads-mcp.search(customer_id:\"$CID\",resource:\"search_term_view\",fields:[\"search_term_view.search_term\",\"campaign.name\",\"ad_group.name\",\"metrics.impressions\",\"metrics.clicks\",\"metrics.cost_micros\",\"metrics.conversions\"],conditions:[\"$dc\",\"campaign.resource_name = '$campaign_resource'\"],orderings:[\"metrics.cost_micros DESC\"],limit:200)"
+  echo "SELECT search_term_view.search_term, campaign.name, ad_group.name, metrics.impressions, metrics.clicks, metrics.cost_micros, metrics.conversions FROM search_term_view WHERE $1 AND campaign.resource_name = 'customers/${CID}/campaigns/$2' ORDER BY metrics.cost_micros DESC LIMIT 200"
 }
-
 query_pmax_search_term_view() {
-  local dc="$1"
-  local campaign_resource="$2"
-  echo "google-ads-mcp.search(customer_id:\"$CID\",resource:\"campaign_search_term_view\",fields:[\"campaign_search_term_view.search_term\",\"campaign_search_term_view.campaign\"],conditions:[\"campaign_search_term_view.campaign = '$campaign_resource'\",\"$dc\"],limit:100)"
+  echo "SELECT campaign_search_term_view.search_term, campaign_search_term_view.campaign FROM campaign_search_term_view WHERE campaign_search_term_view.campaign = '$2' AND $1 LIMIT 100"
 }
-
 query_pmax_insight() {
-  local dc="$1"
-  local campaign_id="$2"
-  echo "google-ads-mcp.search(customer_id:\"$CID\",resource:\"campaign_search_term_insight\",fields:[\"campaign_search_term_insight.category_label\",\"campaign_search_term_insight.id\",\"campaign_search_term_insight.campaign_id\"],conditions:[\"campaign_search_term_insight.campaign_id = $campaign_id\",\"$dc\"],limit:100)"
+  echo "SELECT campaign_search_term_insight.category_label, campaign_search_term_insight.id, campaign_search_term_insight.campaign_id FROM campaign_search_term_insight WHERE campaign_search_term_insight.campaign_id = $2 AND $1 LIMIT 100"
 }
 
 # --- diagnostics state ---
@@ -126,15 +109,18 @@ PMAX_WITH_ROWS=""
 PMAX_WITHOUT_ROWS=""
 VISIBILITY_NOTES=""
 USED_DATE_CONDITION=""
+LAST_QUERY_ERROR=""
 
 echo "## Search Term Retrieval Ladder"
 echo "- Customer ID: $CID"
+echo "- API: Google Ads REST ${GADS_API_VERSION} (googleAds:searchStream)"
 echo "- Minimum spend threshold for classic search-term surfaces: $(format_micros_as_dollars "$MIN_SPEND_MICROS")"
 echo
 
 # --- iterate date fallback chain ---
 
-for dc in "${DATE_FALLBACK_CHAIN[@]}"; do
+while IFS= read -r dc; do
+  [ -n "$dc" ] || continue
   echo "### Trying date condition: $dc"
   echo
   USED_DATE_CONDITION="$dc"
@@ -148,29 +134,22 @@ for dc in "${DATE_FALLBACK_CHAIN[@]}"; do
   PMAX_WITHOUT_ROWS=""
   VISIBILITY_NOTES=""
 
-  # Campaign arrays (populated in Step 3, used in Steps 4+5)
-  declare -a IDS=()
-  declare -a NAMES=()
-  declare -a CTYPES=()
-
   # Step 1: Account-wide search_term_view
   echo "#### Step 1 — Account-wide search_term_view"
-  STEP1_OUT=$(call "$(query_account_wide "$dc")" 2>&1 || true)
-  STEP1_ROWS=$(printf '%s\n' "$STEP1_OUT" | count_rows "search_term_view.search_term")
-  STEP1_SPEND=$(printf '%s\n' "$STEP1_OUT" | sum_numeric_field "metrics.cost_micros")
-  echo "Rows: $STEP1_ROWS"
-  echo "Spend: $(format_micros_as_dollars "$STEP1_SPEND")"
-
-  if [[ "$STEP1_ROWS" -gt 0 && "$STEP1_SPEND" -ge "$MIN_SPEND_MICROS" ]]; then
+  run_query "$(query_account_wide "$dc")"; OUT=$QROWS
+  ROWS=$(row_count "$OUT"); SPEND=$(sum_cost "$OUT")
+  echo "Rows: $ROWS"
+  echo "Spend: $(format_micros_as_dollars "$SPEND")"
+  if [ "$ROWS" -gt 0 ] && [ "$SPEND" -ge "$MIN_SPEND_MICROS" ]; then
     RETRIEVAL_MODE="classic"
-    TOTAL_ROWS=$STEP1_ROWS
+    TOTAL_ROWS=$ROWS
     echo "Result: classic mode succeeded at account scope."
     echo
-    echo "$STEP1_OUT"
+    print_rows "$OUT"
     echo
     break
   fi
-  if [[ "$STEP1_ROWS" -gt 0 ]]; then
+  if [ "$ROWS" -gt 0 ]; then
     echo "Result: rows found, but spend is below the $(format_micros_as_dollars "$MIN_SPEND_MICROS") threshold. Trying Step 2."
   else
     echo "Result: no rows. Trying Step 2."
@@ -179,62 +158,45 @@ for dc in "${DATE_FALLBACK_CHAIN[@]}"; do
 
   # Step 2: Search-only search_term_view
   echo "#### Step 2 — Search-only search_term_view"
-  STEP2_OUT=$(call "$(query_search_only "$dc")" 2>&1 || true)
-  STEP2_ROWS=$(printf '%s\n' "$STEP2_OUT" | count_rows "search_term_view.search_term")
-  STEP2_SPEND=$(printf '%s\n' "$STEP2_OUT" | sum_numeric_field "metrics.cost_micros")
-  echo "Rows: $STEP2_ROWS"
-  echo "Spend: $(format_micros_as_dollars "$STEP2_SPEND")"
-
-  if [[ "$STEP2_ROWS" -gt 0 && "$STEP2_SPEND" -ge "$MIN_SPEND_MICROS" ]]; then
+  run_query "$(query_search_only "$dc")"; OUT=$QROWS
+  ROWS=$(row_count "$OUT"); SPEND=$(sum_cost "$OUT")
+  echo "Rows: $ROWS"
+  echo "Spend: $(format_micros_as_dollars "$SPEND")"
+  if [ "$ROWS" -gt 0 ] && [ "$SPEND" -ge "$MIN_SPEND_MICROS" ]; then
     RETRIEVAL_MODE="classic-search-only"
-    TOTAL_ROWS=$STEP2_ROWS
+    TOTAL_ROWS=$ROWS
     echo "Result: classic-search-only mode succeeded."
     echo
-    echo "$STEP2_OUT"
+    print_rows "$OUT"
     echo
     break
   fi
-  if [[ "$STEP2_ROWS" -gt 0 ]]; then
+  if [ "$ROWS" -gt 0 ]; then
     echo "Result: rows found, but spend is below the $(format_micros_as_dollars "$MIN_SPEND_MICROS") threshold. Trying Step 3."
   else
     echo "Result: no rows. Trying Step 3."
   fi
   echo
 
-  # Step 3: Campaign enumeration
+  # Step 3: Campaign enumeration → TSV of id, name, type class
   echo "#### Step 3 — Campaign enumeration"
-  CAMPAIGNS_OUT=$(call "$(query_campaigns "$dc")" 2>&1 || true)
-
-  IDS=()
-  while IFS= read -r value; do
-    [[ -n "$value" ]] && IDS+=("$value")
-  done < <(printf '%s\n' "$CAMPAIGNS_OUT" | extract_field_values "campaign.id")
-
-  NAMES=()
-  while IFS= read -r value; do
-    [[ -n "$value" ]] && NAMES+=("$value")
-  done < <(printf '%s\n' "$CAMPAIGNS_OUT" | extract_field_values "campaign.name")
-
-  RAW_TYPES=()
-  while IFS= read -r value; do
-    [[ -n "$value" ]] && RAW_TYPES+=("$value")
-  done < <(printf '%s\n' "$CAMPAIGNS_OUT" | extract_field_values "campaign.advertising_channel_type")
-
-  CAMPAIGNS_TOTAL=${#IDS[@]}
-  CAMPAIGNS_SEARCH=0
-  CAMPAIGNS_PMAX=0
-  CAMPAIGNS_OTHER=0
-  CTYPES=()
-
-  for i in "${!IDS[@]}"; do
-    ct=$(classify_campaign_type "${RAW_TYPES[$i]:-}")
-    CTYPES+=("$ct")
+  run_query "$(query_campaigns "$dc")"; CAMPAIGNS_OUT=$QROWS
+  CAMPAIGNS_TSV=$(printf '%s' "$CAMPAIGNS_OUT" | jq -r '.[] | [(.campaign.id // ""), (.campaign.name // ""), (.campaign.advertisingChannelType // "" | tostring)] | @tsv')
+  CAMPAIGNS_CLASSIFIED=""
+  while IFS="$(printf '\t')" read -r id name raw_type; do
+    [ -n "$id" ] || continue
+    ct=$(classify_campaign_type "$raw_type")
+    CAMPAIGNS_TOTAL=$((CAMPAIGNS_TOTAL + 1))
     case "$ct" in
-      search) ((CAMPAIGNS_SEARCH++)) || true ;;
-      pmax)   ((CAMPAIGNS_PMAX++)) || true ;;
-      other)  ((CAMPAIGNS_OTHER++)) || true ;;
+      search) CAMPAIGNS_SEARCH=$((CAMPAIGNS_SEARCH + 1)) ;;
+      pmax)   CAMPAIGNS_PMAX=$((CAMPAIGNS_PMAX + 1)) ;;
+      *)      CAMPAIGNS_OTHER=$((CAMPAIGNS_OTHER + 1)) ;;
     esac
-  done
+    CAMPAIGNS_CLASSIFIED="${CAMPAIGNS_CLASSIFIED}${id}	${name}	${ct}
+"
+  done <<EOF_CAMPAIGNS
+$CAMPAIGNS_TSV
+EOF_CAMPAIGNS
 
   echo "- Total: $CAMPAIGNS_TOTAL"
   echo "- Search: $CAMPAIGNS_SEARCH"
@@ -242,7 +204,7 @@ for dc in "${DATE_FALLBACK_CHAIN[@]}"; do
   echo "- Other: $CAMPAIGNS_OTHER"
   echo
 
-  if [[ "$CAMPAIGNS_TOTAL" -eq 0 ]]; then
+  if [ "$CAMPAIGNS_TOTAL" -eq 0 ]; then
     VISIBILITY_NOTES="No campaigns surfaced for date range: $dc."
     echo "No campaigns found for this date range. Trying next window."
     echo
@@ -250,88 +212,78 @@ for dc in "${DATE_FALLBACK_CHAIN[@]}"; do
   fi
 
   # Step 4: Campaign-scoped classic retrieval (Search campaigns)
-  if [[ "$CAMPAIGNS_SEARCH" -gt 0 ]]; then
+  if [ "$CAMPAIGNS_SEARCH" -gt 0 ]; then
     echo "#### Step 4 — Campaign-scoped classic retrieval (Search campaigns)"
     STEP4_ROWS_TOTAL=0
     STEP4_SPEND_TOTAL=0
-
-    for i in "${!IDS[@]}"; do
-      [[ "${CTYPES[$i]}" == "search" ]] || continue
-      id="${IDS[$i]}"
-      name="${NAMES[$i]:-}"
-
+    while IFS="$(printf '\t')" read -r id name ct; do
+      [ "$ct" = "search" ] || continue
       echo "##### $name (Search, ID: $id)"
-      OUT=$(call "$(query_campaign_scoped_classic "$dc" "$id")" 2>&1 || true)
-      ROWS=$(printf '%s\n' "$OUT" | count_rows "search_term_view.search_term")
-      SPEND=$(printf '%s\n' "$OUT" | sum_numeric_field "metrics.cost_micros")
+      run_query "$(query_campaign_scoped_classic "$dc" "$id")"; OUT=$QROWS
+      ROWS=$(row_count "$OUT"); SPEND=$(sum_cost "$OUT")
       echo "Rows: $ROWS"
       echo "Spend: $(format_micros_as_dollars "$SPEND")"
-
-      if [[ "$ROWS" -gt 0 ]]; then
+      if [ "$ROWS" -gt 0 ]; then
         STEP4_ROWS_TOTAL=$((STEP4_ROWS_TOTAL + ROWS))
         STEP4_SPEND_TOTAL=$((STEP4_SPEND_TOTAL + SPEND))
         SEARCH_WITH_ROWS="${SEARCH_WITH_ROWS:+$SEARCH_WITH_ROWS, }$name"
-        echo "$OUT"
+        print_rows "$OUT"
       else
         echo "No rows for this campaign."
       fi
       echo
-    done
+    done <<EOF_SEARCH
+$CAMPAIGNS_CLASSIFIED
+EOF_SEARCH
 
-    if [[ "$STEP4_ROWS_TOTAL" -gt 0 && "$STEP4_SPEND_TOTAL" -ge "$MIN_SPEND_MICROS" ]]; then
+    if [ "$STEP4_ROWS_TOTAL" -gt 0 ] && [ "$STEP4_SPEND_TOTAL" -ge "$MIN_SPEND_MICROS" ]; then
       RETRIEVAL_MODE="classic-campaign-scoped"
       TOTAL_ROWS=$STEP4_ROWS_TOTAL
       echo "Result: campaign-scoped classic retrieval succeeded with combined spend $(format_micros_as_dollars "$STEP4_SPEND_TOTAL")."
       echo
       break
     fi
-
-    if [[ "$STEP4_ROWS_TOTAL" -gt 0 ]]; then
+    if [ "$STEP4_ROWS_TOTAL" -gt 0 ]; then
       echo "Result: Search campaigns produced rows, but combined spend $(format_micros_as_dollars "$STEP4_SPEND_TOTAL") is below the $(format_micros_as_dollars "$MIN_SPEND_MICROS") threshold. Trying Step 5."
       echo
     fi
   fi
 
   # Step 5: PMax campaign-scoped retrieval
-  if [[ "$CAMPAIGNS_PMAX" -gt 0 ]]; then
+  if [ "$CAMPAIGNS_PMAX" -gt 0 ]; then
     echo "#### Step 5 — PMax campaign-scoped retrieval"
     STEP5_ROWS_TOTAL=0
-
-    for i in "${!IDS[@]}"; do
-      [[ "${CTYPES[$i]}" == "pmax" ]] || continue
-      id="${IDS[$i]}"
-      name="${NAMES[$i]:-}"
+    while IFS="$(printf '\t')" read -r id name ct; do
+      [ "$ct" = "pmax" ] || continue
       RESOURCE="customers/$CID/campaigns/$id"
-
       echo "##### $name (PMax, ID: $id)"
-
       echo "###### campaign_search_term_view"
-      OUT=$(call "$(query_pmax_search_term_view "$dc" "$RESOURCE")" 2>&1 || true)
-      ROWS=$(printf '%s\n' "$OUT" | count_rows "campaign_search_term_view.search_term")
+      run_query "$(query_pmax_search_term_view "$dc" "$RESOURCE")"; OUT=$QROWS
+      ROWS=$(row_count "$OUT")
       echo "Rows: $ROWS"
-
-      if [[ "$ROWS" -gt 0 ]]; then
+      if [ "$ROWS" -gt 0 ]; then
         STEP5_ROWS_TOTAL=$((STEP5_ROWS_TOTAL + ROWS))
         PMAX_WITH_ROWS="${PMAX_WITH_ROWS:+$PMAX_WITH_ROWS, }$name"
-        echo "$OUT"
+        print_rows "$OUT"
       else
         PMAX_WITHOUT_ROWS="${PMAX_WITHOUT_ROWS:+$PMAX_WITHOUT_ROWS, }$name"
         echo "No rows."
       fi
-
       echo "###### campaign_search_term_insight"
-      INSIGHT=$(call "$(query_pmax_insight "$dc" "$id")" 2>&1 || true)
-      INSIGHT_ROWS=$(printf '%s\n' "$INSIGHT" | count_rows "campaign_search_term_insight.category_label")
+      run_query "$(query_pmax_insight "$dc" "$id")"; INSIGHT=$QROWS
+      INSIGHT_ROWS=$(row_count "$INSIGHT")
       echo "Insight rows: $INSIGHT_ROWS"
-      if [[ "$INSIGHT_ROWS" -gt 0 ]]; then
-        echo "$INSIGHT"
+      if [ "$INSIGHT_ROWS" -gt 0 ]; then
+        print_rows "$INSIGHT"
       else
         echo "No insight rows (common for newer PMax campaigns)."
       fi
       echo
-    done
+    done <<EOF_PMAX
+$CAMPAIGNS_CLASSIFIED
+EOF_PMAX
 
-    if [[ "$STEP5_ROWS_TOTAL" -gt 0 ]]; then
+    if [ "$STEP5_ROWS_TOTAL" -gt 0 ]; then
       RETRIEVAL_MODE="pmax-fallback"
       TOTAL_ROWS=$STEP5_ROWS_TOTAL
       VISIBILITY_NOTES="PMax rows are query text only — no per-term cost/CPA/conversion metrics. Spend thresholding applies only to classic search_term_view surfaces."
@@ -341,7 +293,9 @@ for dc in "${DATE_FALLBACK_CHAIN[@]}"; do
 
   echo "No rows found for date range: $dc. Trying next window."
   echo
-done
+done <<EOF_CHAIN
+$DATE_FALLBACK_CHAIN
+EOF_CHAIN
 
 # --- diagnostic summary ---
 
@@ -357,6 +311,7 @@ echo "- Search campaigns with rows: ${SEARCH_WITH_ROWS:-none}"
 echo "- PMax campaigns with rows: ${PMAX_WITH_ROWS:-none}"
 echo "- PMax campaigns without rows: ${PMAX_WITHOUT_ROWS:-none}"
 echo "- Visibility notes: ${VISIBILITY_NOTES:-none}"
+[ -z "$LAST_QUERY_ERROR" ] || echo "- Last query error: ${LAST_QUERY_ERROR}"
 echo
 
 case "$RETRIEVAL_MODE" in

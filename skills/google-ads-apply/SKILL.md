@@ -1,275 +1,138 @@
 ---
 name: google-ads-apply
 description: >
-  Execute approved draft actions in Google Ads accounts. Supports four safe
-  mutation types plus bounded budget writes: add campaign-level negatives, add
-  ad-group-level negatives, pause keywords, pause ad groups, and set campaign
-  daily budgets through an Apply Manifest. Requires human confirmation via
-  dry-run → approve → execute → verify → audit flow. All actions are logged in
-  the audit trail and fully reversible.
-argument-hint: "[draft-file] | review [draft-file|--all] | status | undo [action-id] | undo-draft [draft-file] | log"
+  Apply an approved Google Ads draft to the live account, or undo a previous
+  change. Use when the user asks to apply, push, execute, or undo a draft or a
+  reversal (campaign/ad-group negatives, keyword or ad-group pauses, campaign
+  daily budgets). Always runs plan first, shows the dry-run table and a confirm
+  code, and commits only after the human confirms that code in the conversation.
+argument-hint: "plan <draft> | commit <plan-id> | review <draft|--all> | status | undo <rev-id>|--draft <file> | log"
 ---
 
 # Google Ads Apply
 
-## Status: LIVE — Write Access Confirmed
-> **API v20 confirmed working** (2026-03-15). v18 is sunset (404), v19 unstable (500).
-> Full write cycle proven: add campaign negative → GAQL verify → remove → verify removal.
-> Keyword pauses and ad group pauses fully scaffolded and hardened.
-> CLI scripts at `scripts/apply-layer/`.
-> Smoke test: `scripts/apply-layer/gads-smoke-test.sh <customer_id>`
-> See `APPLY-LAYER.md` for design details and `scripts/apply-layer/README.md` for the public CLI implementation guide.
-> See `OPERATOR-PLAYBOOK.md` for the full operator workflow loop.
+> **Kit files.** `<kit>` is the `google-ads` skill directory: `~/.claude/skills/google-ads` (Claude Code), `~/.codex/skills/google-ads` (Codex), or the repo root in a git checkout. Find it with `<kit>/scripts/gads-home.sh` if unsure. **Workspace** (`workspace/ads/`) is always relative to the user's current project directory, never inside `<kit>`.
+
+The apply layer is the only part of the kit that writes to a live account. It
+talks to the Google Ads REST API at the pinned version (`v26` as of 2026-12-07;
+see `<kit>/data/api-versions.json`). Scripts live in `<kit>/scripts/apply-layer/`.
 
 Read first:
-- `OPERATOR-PLAYBOOK.md` — full operator workflow (connect → select → review → apply → verify → undo)
-- `APPLY-LAYER.md` — design document, API specs, error handling
-- `drafts/DRAFTS.md` — draft system documentation
+- `<kit>/APPLY-LAYER.md` — design, plan/commit/undo flow, audit trail
+- `<kit>/OPERATOR-PLAYBOOK.md` — the operator loop (connect → review → plan → commit → verify → undo)
+- `<kit>/drafts/DRAFTS.md` — draft lifecycle and the Apply Manifest
 
 Read workspace:
-- `workspace/ads/drafts/_index.md` — current queue
-- `workspace/ads/drafts/_summary.md` — prioritized summary
-- `workspace/ads/audit-trail/_log.md` — previous apply sessions (if any)
+- `workspace/ads/account.md` — the connected Customer ID (`plan` checks the draft against it)
+- `workspace/ads/drafts/_index.md` — the draft queue
+- `workspace/ads/audit-trail/_log.md` — previous sessions
 - `workspace/ads/audit-trail/reversal-registry.json` — active reversals
 
----
+## Safety invariants
+
+1. Nothing changes a live account except `gads-apply.sh commit` and `gads-undo.sh commit`.
+2. Every commit needs a plan that was created from an **approved** draft, made in the last 15 minutes, whose checksum the human confirmed.
+3. Before every mutation, read the target's live state and check it against the plan. If anything drifted, stop.
+4. Every mutation is validated server-side (`validateOnly`) at plan time, verified after commit, and logged (attempts and failures included).
+5. Every applied change has a reversal record with its before-state, and undo follows the same plan → commit flow.
+6. Agents never type or pass a confirmation the human didn't give in this conversation.
+
+## Agent rules
+
+- Always run `gads-apply.sh plan` first and show the user the dry-run table and the `CONFIRM CODE` it prints.
+- Only run `gads-apply.sh commit <plan-id> --confirm <code>` after the user, in this conversation, replies with that code or an unambiguous "confirm" right after seeing it. Budget plans also need `--confirm-budgets`, under the same rule.
+- Never pipe input into these scripts. Never set `GADS_HTTP_MOCK_DIR` or `GADS_READ_ONLY=0` in a user session.
+- Never create or edit the `approved_by` / `approved_at` fields yourself unless the user explicitly says they approve that draft.
+- On `drifted`, show the before/after values and stop. Don't re-plan in a loop; ask the user.
+- If `plan` exits 2, relay its message (not approved, account mismatch, no workspace, legacy draft…) and stop.
+- Plans expire after 15 minutes. If the user confirms late, run `plan` again and show the new code.
+- If `GADS_READ_ONLY=1` is set, every commit refuses. Don't work around it.
 
 ## Commands
 
-### Apply a Draft
+All paths below are `<kit>/scripts/apply-layer/…`. Every command takes
+`--workspace DIR` (default: `$GADS_WORKSPACE`, else `./workspace/ads`). Always put the subcommand
+(`plan` / `commit`) right after the script name and options after it; users' permission rules match
+`gads-apply.sh commit`.
+
+### 1. Plan (no changes)
+```bash
+<kit>/scripts/apply-layer/gads-apply.sh plan workspace/ads/drafts/<draft>.md
 ```
-/google-ads apply [draft-file]
+- Requires a `## Apply Manifest` (schema `0.3`, or `0.2` with `Status: approved` in the header).
+  A legacy draft without one exits 2; run `gads-apply.sh convert <draft>` to get a proposed manifest
+  block for the user to review and paste in.
+- Requires approval (`approved_by` + `approved_at`, or `Status: approved`).
+- Checks the draft's `customer_id` against `workspace/ads/account.md`.
+- Resolves ids, reads live pre-state, applies guardrails (already-paused / existing negative → `noop`,
+  budget gates), and sends every valid mutation with `validateOnly: true`.
+- Writes `workspace/ads/audit-trail/plans/<plan-id>.json`, prints the table, the `CONFIRM CODE`, and the
+  exact commit command. `--dry-run` is an alias.
+
+### 2. Commit (live)
+```bash
+<kit>/scripts/apply-layer/gads-apply.sh commit <plan-id> --confirm <code> [--confirm-budgets]
 ```
+Refuses when the plan is missing, expired, already committed, the code is wrong, the draft changed
+since planning, or `GADS_READ_ONLY=1`. For each action it re-reads live state (skips with `drifted`
+on any difference), mutates, verifies, and logs immediately. Exit 0 = all applied and verified,
+4 = partial, 1 = nothing applied, 2 = refused.
 
-**Flow:**
-1. Read the draft file
-2. Parse all proposed actions (manifest-first for budget drafts; legacy parsing for v1 negatives/pauses)
-3. Validate each action (correct account, valid targets, within live apply scope)
-4. Resolve human-readable names to Google Ads resource IDs via GAQL
-5. Display dry run with every mutation listed, action type summary, and risk assessment
-6. Wait for operator confirmation ("confirm" or "cancel")
-7. Execute each action via Google Ads REST API v20
-8. Verify changes via GAQL re-query
-9. Write audit trail (session log, master log, reversal registry)
-10. Update draft status to "applied"
-11. Show post-apply summary with undo instructions
-
-### Review a Draft (No Apply)
+### 3. Review / status / log (read-only)
+```bash
+<kit>/scripts/apply-layer/gads-review.sh <draft> | --all     # local, no API calls
+<kit>/scripts/apply-layer/gads-status.sh [--applied|--pending]
+<kit>/scripts/apply-layer/gads-undo.sh --list [--draft <file>]
 ```
-/google-ads apply review [draft-file]
-/google-ads apply review --all
+The apply log is `workspace/ads/audit-trail/_log.md`.
+
+### 4. Undo (same plan → commit flow)
+```bash
+<kit>/scripts/apply-layer/gads-undo.sh plan <rev-id>...          # or --draft <file> | --plan <apply-plan-id>
+<kit>/scripts/apply-layer/gads-undo.sh commit <undo-plan-id> --confirm <code>
 ```
+A record is undone only if the live state still equals what the apply left (`afterState`);
+otherwise it is `drifted` and excluded (unless `--include-drifted`, which shows both values).
+Stacked budget changes unwind newest-first. Undo never re-enables something that was already
+paused before the apply, because a `noop` creates no reversal record.
 
-**Flow:**
-1. Parse the draft into structured actions
-2. Show action breakdown with counts by type and risk levels
-3. Show confidence and dependencies
-4. Provide a proceed/defer recommendation
-5. Show next-step commands (dry-run or full apply)
-
-No network calls, no API access needed. Pure local analysis.
-
-### Check Operator Status
+### 5. Smoke test (owner-run, live)
+```bash
+<kit>/scripts/apply-layer/gads-smoke-test.sh --live negative --customer <CID> --campaign-id <ID>
+<kit>/scripts/apply-layer/gads-smoke-test.sh --live budget   --customer <CID> --campaign-id <ID>
 ```
-/google-ads apply status
-```
+A human runs this in their own terminal: it asks them to type the customer ID on the TTY and
+refuses without one. An agent should suggest the command, not run it.
 
-Shows at a glance:
-- Connection state (account, API version, credentials)
-- Pending drafts with status
-- Active reversals grouped by draft
-- Recent apply sessions
-- Suggested next step
+## Scope
 
-### Undo a Single Action
-```
-/google-ads undo [reversal-id]
-```
+| Manifest `type` | Live change | Risk |
+|---|---|---|
+| `ADD_NEGATIVE_CAMPAIGN` | add a campaign-level negative keyword | Low |
+| `ADD_NEGATIVE_ADGROUP` | add an ad-group-level negative keyword | Low |
+| `PAUSE_KEYWORD` | set an ENABLED keyword to PAUSED | Low |
+| `PAUSE_ADGROUP` | set an ENABLED ad group to PAUSED | Medium |
+| `SET_CAMPAIGN_DAILY_BUDGET` | set a non-shared campaign budget's `amount_micros` | Medium |
 
-**Flow:**
-1. Look up reversal record in `workspace/ads/audit-trail/reversal-registry.json`
-2. Display what will be reversed
-3. Warn if change has been live >7 days
-4. Wait for confirmation
-5. Execute reversal via Google Ads API
-6. Verify via GAQL
-7. Update reversal registry (status: "undone")
+Out of scope, never executed: bid strategy changes, campaign creation, RSA edits, enabling
+entities (except through undo), deletes, shared budgets, shared negative lists. A manifest with
+any other `type` is rejected as a whole; validation is all-or-nothing.
 
-### Undo an Entire Draft
-```
-/google-ads undo-draft [draft-file]
-```
+Budget actions also pass the budget gates: tracking confidence from `workspace/ads/account.md`,
+no pending tracking draft, `max_pct_change`, a per-campaign cooldown (an undone change still
+counts; `--override-cooldown` is explicit and recorded), budget neutrality, and the net-increase cap.
 
-Reverses ALL active actions from a specific draft. Same confirmation flow.
+## Draft templates
 
-### View Apply Log
-```
-/google-ads apply log
-```
+- `<kit>/drafts/templates/negative-draft.md`
+- `<kit>/drafts/templates/pause-draft.md`
+- `<kit>/drafts/templates/budget-draft.md`
 
-Shows recent apply sessions from `workspace/ads/audit-trail/_log.md`.
+Each has a `## Apply Manifest` with `approved_by` / `approved_at` placeholders that `plan` refuses
+until a human fills them in.
 
----
+## Audit trail
 
-## Scope Guardrails (v1 + v2 budgets)
-
-### Allowed Actions
-| Action | Target | Scope | Risk |
-|--------|--------|-------|------|
-| Add negative keyword | Campaign criterion | Campaign-level negative | Low |
-| Add negative keyword | Ad group criterion | Ad group-level negative | Low |
-| Pause keyword | Ad group criterion | Set status to PAUSED | Low |
-| Pause ad group | Ad group | Set status to PAUSED | Medium |
-| Set campaign daily budget | Campaign budget | Update `amount_micros` | Medium |
-
-### Why These Are Safe
-- **Negative keywords** can only REDUCE traffic. They cannot increase spend, break ads, or corrupt tracking.
-- **Pausing keywords** stops traffic to one keyword. All history, quality scores, and configuration remain intact.
-- **Pausing ad groups** stops traffic to a set of keywords. Same preservation guarantees. Broader blast radius than keyword pause, hence Medium risk.
-- **All are instantly reversible:** remove the negative, or set status back to ENABLED.
-
-### Blocked Actions (Hard Reject)
-If a draft contains actions outside the supported scope, the apply command will:
-1. List the out-of-scope actions
-2. Explain which are out of scope and why
-3. Offer to apply ONLY the in-scope actions
-4. Never execute out-of-scope actions regardless of confirmation
-
-| Action | Version | Why Blocked |
-|--------|---------|-------------|
-| Bid strategy changes | v2 | Can disrupt Smart Bidding learning |
-| Campaign creation | v3 | Large blast radius |
-| RSA modifications | v4 | Learning period impact |
-| Enable paused entities | Never in v1 | Higher risk than pausing |
-| Delete anything | Never | Pause instead |
-
----
-
-## Draft Parsing
-
-The apply layer parses these sections from draft markdown files:
-
-| Section | Action Type | Template |
-|---------|-------------|----------|
-| **Section A: Negatives to ADD** | `ADD_NEGATIVE` | `negative-draft.md` |
-| **Section D: CRITICAL KEYWORD-LEVEL RECOMMENDATION** | `PAUSE_KEYWORD` | `negative-draft.md` |
-| **Section A: Keywords to PAUSE** | `PAUSE_KEYWORD` | `pause-draft.md` |
-| **Section B: Ad Groups to PAUSE** | `PAUSE_ADGROUP` | `pause-draft.md` |
-
-Both `negative-draft.md` and `pause-draft.md` templates are supported. Mixed-type drafts (negatives + pauses in one file) are fully supported — the parser extracts from all applicable sections and deduplicates.
-
-Budget drafts are different:
-- They MUST include `## Apply Manifest`
-- The manifest is authoritative when present
-- Draft-level `meta.budget_policy` controls whether any net increase is allowed
-
-### Draft Templates
-- `drafts/templates/negative-draft.md` — negative keyword additions + removals + narrows
-- `drafts/templates/pause-draft.md` — keyword pauses + ad group pauses + impact summary
-
----
-
-## Validation Checks (Before Dry Run)
-
-Before showing the dry run, validate:
-
-1. **Account match:** Draft account ID matches connected account
-2. **Campaign exists:** Campaign referenced in draft is still present (GAQL lookup)
-3. **Ad group exists:** For ad-group-scoped actions (GAQL lookup)
-4. **No duplicates:** Negative keyword doesn't already exist at the same scope
-5. **Match type valid:** PHRASE, EXACT, or BROAD only
-6. **Target exists:** Keyword being paused still exists and is currently ENABLED
-7. **Ad group status:** For ad group pause, target is currently ENABLED
-8. **Within scope:** Supported actions are add negative, pause keyword, pause ad group, and manifest-backed campaign daily budget changes
-
-If validation fails, report which actions failed and why. Don't block the entire apply — allow valid actions to proceed.
-
----
-
-## Dry Run Display
-
-```markdown
-═══════════════════════════════════════════════════════
- DRY RUN: [draft-file]
-═══════════════════════════════════════════════════════
-
-Account: [Name] (CID: [ID])
-Actions: [N] valid / [M] total
-
-#    Action           Target                       Detail                      Risk
----  ---------------  ---------------------------  --------------------------  ------
-1    ADD NEG          Campaign: [name]             "near me" [PHRASE]          Low
-2    ADD NEG          Campaign: [name]             "debris chute" [PHRASE]     Low
-...
-13   PAUSE KW         AG: [name]                   "waste mgmt" [EXACT]        Low
-14   PAUSE AG         Campaign: [name]             [ad group name]             Medium
-
-Summary:
-  • 12 negative keyword addition(s)
-  • 1 keyword pause(s)
-  • 1 ad group pause(s)
-  • Reversibility: All actions reversible
-
-⚠️  This will make REAL changes to account [CID].
-Type 'confirm' to proceed, or 'cancel' to abort:
-```
-
----
-
-## Post-Apply Verification
-
-After execution, run verification queries:
-
-| Action | Verification Query | What's Confirmed |
-|--------|-------------------|------------------|
-| Add campaign negative | `campaign_criterion` WHERE negative=TRUE | Keyword exists in campaign |
-| Add ad group negative | `ad_group_criterion` WHERE negative=TRUE | Keyword exists in ad group |
-| Pause keyword | `keyword_view` + status check | Status is PAUSED |
-| Pause ad group | `ad_group` + status check | Status is PAUSED |
-
----
-
-## Audit Trail
-
-After every apply session, these files are updated:
-
-1. **Master log:** `workspace/ads/audit-trail/_log.md` — append-only session summary
-2. **Session detail:** `workspace/ads/audit-trail/YYYY-MM-DD-apply-session.md` — full action-by-action log
-3. **Reversal registry:** `workspace/ads/audit-trail/reversal-registry.json` — machine-readable undo records
-4. **Draft file:** Updated with applied date and reversal IDs
-5. **Draft index:** `workspace/ads/drafts/_index.md` — moved to Applied section
-6. **Change log:** `workspace/ads/change-log.md` — record of what changed
-
----
-
-## CLI Scripts
-
-| Script | Purpose |
-|--------|---------|
-| `gads-apply.sh` | Full apply flow: parse → validate → dry-run → confirm → execute → verify → audit |
-| `gads-apply.sh --dry-run` | Parse and show dry run only |
-| `gads-apply.sh --parse-only` | Parse draft to JSON (debugging) |
-| `gads-review.sh` | Parse and show operator-facing review (no API calls) |
-| `gads-review.sh --all` | Review all pending drafts |
-| `gads-undo.sh <rev-id>` | Undo a single action |
-| `gads-undo.sh --draft <file>` | Undo all actions from a draft |
-| `gads-undo.sh --list` | List all active reversals |
-| `gads-status.sh` | Full operator status overview |
-| `gads-status.sh --applied` | Show only applied actions |
-| `gads-status.sh --pending` | Show only pending drafts |
-| `gads-smoke-test.sh` | End-to-end write cycle test |
-
----
-
-## Safety Rules
-
-1. **Never apply without dry run.** The operator must see exactly what will change.
-2. **Never auto-approve.** The operator must explicitly type "confirm."
-3. **Never apply out-of-scope actions.** Hard reject, clear explanation.
-4. **Never delete anything.** Pause is the maximum severity in v1.
-5. **Log everything.** Every action, every error, every reversal.
-6. **Fail gracefully.** If one action fails, continue with the rest. Report the failure.
-7. **Verify after apply.** Re-query to confirm changes took effect.
-8. **Make undo easy.** Every action has a stored reversal instruction.
-9. **Rate limit.** Max 50 mutations per apply session. 500ms delay between mutations.
-10. **No batch apply across accounts.** One account per apply session.
+Written under `workspace/ads/audit-trail/`: `plans/<plan-id>.json`, a session file per commit,
+`_log.md` (append-only), and `reversal-registry.json` (locked, atomic writes). The draft gets an
+`Applied: <ISO> via plan <id> (rev-…)` line and moves to `## Applied` in `drafts/_index.md`.

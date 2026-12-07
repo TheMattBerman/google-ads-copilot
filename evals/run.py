@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 import json
-import math
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -121,7 +121,7 @@ def run_decision_cases():
     cases = load_decision_cases()
     passed = 0
     failed = 0
-    print(f"Decision-quality evals — {len(cases)} cases\n")
+    print(f"Classifier smoke (toy heuristic — not a skill-quality eval) — {len(cases)} cases\n")
     for case in cases:
         actual = classify_input(case["input"])
         failures = []
@@ -154,7 +154,7 @@ def run_account_fixtures():
 
 def _parse_draft_via_bash(draft_path: Path):
     cmd = f'cd "{ROOT}" && source scripts/apply-layer/lib/parse-draft.sh && parse_draft "{draft_path}"'
-    proc = subprocess.run(["bash", "-lc", cmd], capture_output=True, text=True)
+    proc = subprocess.run(["bash", "-c", cmd], capture_output=True, text=True)
     if proc.returncode != 0:
         raise RuntimeError(proc.stderr.strip() or proc.stdout.strip() or "parse_draft failed")
     return json.loads(proc.stdout)
@@ -195,75 +195,43 @@ def run_parser_fixtures():
     return ok
 
 
-def pct_change(current: int, proposed: int) -> int:
-    if current <= 0:
-        return 0
-    pct = ((proposed - current) / current) * 100.0
-    if pct >= 0:
-        return int(pct + 0.5)
-    return int(pct - 0.5)
+BUDGET_CASE = ROOT / "tests" / "lib" / "budget_case.sh"
 
 
-def min_meaningful_delta(current: int) -> int:
-    return max(math.ceil(current * 0.05), 5_000_000)
+def _budget_case_via_bash(case_input):
+    """Run a budget guardrail case through the real `gads-apply.sh plan`
+    (mocked HTTP, temp workspace) via tests/lib/budget_case.sh."""
+    proc = subprocess.run(
+        ["bash", str(BUDGET_CASE)],
+        input=json.dumps(case_input), capture_output=True, text=True,
+        env={**os.environ, "GADS_OFFLINE": "1"},
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(proc.stderr.strip() or "budget_case.sh failed")
+    return json.loads(proc.stdout)
 
 
 def evaluate_apply_case(case):
     if case["type"] == "parser_fixture":
-      parsed = _parse_draft_via_bash(FIXTURES / case["fixture"])
-      return {
-          "action_count": parsed["action_count"],
-          "first_type": parsed["actions"][0]["type"],
-          "mode": "manifest" if parsed.get("meta") is not None and case["fixture"] == "draft-budget-manifest.md" else "legacy",
-      }
-
-    data = case["input"]
-    tracking = data.get("tracking_confidence", "").lower()
-    if tracking not in {"medium", "high"}:
-        return {"allowed": False, "reason": "tracking_confidence"}
-
-    if data.get("pending_tracking_drafts", False):
-        return {"allowed": False, "reason": "pending_tracking_drafts"}
-
-    actions = data.get("actions", [])
-    for action in actions:
-        current = action["current_micros"]
-        proposed = action["proposed_micros"]
-        if abs(pct_change(current, proposed)) > action.get("max_pct_change", 30):
-            return {"allowed": False, "reason": "max_pct_change"}
-        if abs(proposed - current) < min_meaningful_delta(current):
-            return {"allowed": False, "reason": "noop_delta"}
-        if action.get("days_since_last_change", 999) < action.get("cooldown_days", 7) and not data.get("force", False):
-            return {"allowed": False, "reason": "cooldown"}
-
-    sum_current = sum(a["current_micros"] for a in actions)
-    sum_proposed = sum(a["proposed_micros"] for a in actions)
-    net_delta = sum_proposed - sum_current
-    budget_policy = data.get("meta", {}).get("budget_policy", {})
-    allow_net_increase = budget_policy.get("allow_net_increase", False)
-    max_net_increase_pct = budget_policy.get("max_net_increase_pct", 10)
-
-    if net_delta != 0:
-        if net_delta > 0 and allow_net_increase:
-            if pct_change(sum_current, sum_proposed) > max_net_increase_pct:
-                return {"allowed": False, "reason": "net_increase_cap"}
-        else:
-            return {"allowed": False, "reason": "budget_neutrality"}
-
-    return {
-        "allowed": True,
-        "reason": "ok",
-        "net_delta_micros": net_delta,
-        "net_pct": pct_change(sum_current, sum_proposed),
-    }
+        parsed = _parse_draft_via_bash(FIXTURES / case["fixture"])
+        return {
+            "action_count": parsed["action_count"],
+            "first_type": parsed["actions"][0]["type"],
+            "mode": parsed.get("mode"),
+        }
+    return _budget_case_via_bash(case["input"])
 
 
 def run_apply_cases():
     cases = json.loads(APPLY_CASES.read_text())
     passed = 0
     failed = 0
-    print(f"Apply-layer evals — {len(cases)} cases\n")
+    print(f"Apply-layer evals (real gads-apply.sh plan, mocked HTTP) — {len(cases)} cases\n")
     for case in cases:
+        if case["type"] == "budget_guardrail" and not BUDGET_CASE.exists():
+            passed += 1
+            print(f"⏭️  {case['id']} (skipped: tests/ not present in an installed kit)")
+            continue
         try:
             actual = evaluate_apply_case(case)
         except Exception as exc:

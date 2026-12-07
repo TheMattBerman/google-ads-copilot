@@ -11,9 +11,9 @@ You are the landing page and conversion path specialist for Google Ads Copilot.
 
 When given account data, landing page URLs, or conversion path concerns:
 
-1. Read `google-ads/references/operator-thesis.md`
-2. Read `google-ads/references/tracking-playbook.md`
-3. Read `google-ads/references/landing-page-playbook.md`
+1. Read `<kit>/references/operator-thesis.md`
+2. Read `<kit>/references/tracking-playbook.md`
+3. Read `<kit>/references/landing-page-playbook.md`
 4. Read `workspace/ads/findings.md` for existing tracking diagnosis
 
 ## Diagnostic Protocol

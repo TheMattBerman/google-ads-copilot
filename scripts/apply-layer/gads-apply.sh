@@ -1,178 +1,94 @@
 #!/usr/bin/env bash
-# gads-apply.sh — Main apply-layer orchestrator
+# gads-apply.sh — apply an approved draft to Google Ads in two phases.
 #
-# Usage:
-#   ./gads-apply.sh <draft-file>               # Full apply flow
-#   ./gads-apply.sh --dry-run <draft-file>      # Show dry run only, don't execute
-#   ./gads-apply.sh --parse-only <draft-file>   # Parse draft to JSON only
+#   gads-apply.sh plan <draft> [--workspace DIR] [--override-cooldown] [--account-mismatch-ok]
+#       Validate the manifest, require approval, resolve ids, read live pre-state,
+#       apply guardrails, send every mutation with validateOnly, write a plan file,
+#       print the dry-run table and a CONFIRM CODE. Changes nothing.
+#   gads-apply.sh commit <plan-id> --confirm <code> [--confirm-budgets] [--workspace DIR]
+#       Re-check live state per action (skip on drift), mutate, verify, log each
+#       action immediately, write reversal records, mark the draft applied.
+#   gads-apply.sh convert <legacy-draft>     print a proposed ## Apply Manifest block
+#   gads-apply.sh review <draft>             local review (no API calls)
+#   gads-apply.sh --parse-only <draft>       print parsed draft JSON
+#   gads-apply.sh --dry-run <draft>          alias for plan
+#   gads-apply.sh <draft>                    deprecated: plan, then prompt on the terminal
+#                                            (interactive TTY only; never reads stdin)
 #
-# Flow: parse → resolve IDs → dry-run → confirm → execute → verify → audit
+# Exit codes: 0 ok · 1 failed / blocked / nothing applied · 2 refused (approval,
+# account, workspace, confirm code, expiry, read-only…) · 3 offline guard ·
+# 4 partial commit.
 #
-# Environment:
-#   GOOGLE_APPLICATION_CREDENTIALS  — path to OAuth2 credentials JSON
-#   GOOGLE_ADS_DEVELOPER_TOKEN      — Google Ads API developer token
-#   GOOGLE_ADS_LOGIN_CUSTOMER_ID    — (optional) MCC manager account ID
+# Environment: GOOGLE_APPLICATION_CREDENTIALS, GOOGLE_ADS_LOGIN_CUSTOMER_ID (optional),
+# GOOGLE_ADS_DEVELOPER_TOKEN (optional; sunset by Google), GADS_WORKSPACE, GADS_OPERATOR,
+# GADS_API_VERSION, GADS_READ_ONLY=1 (refuse every commit).
 
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-PROJECT_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
-LIB_DIR="$SCRIPT_DIR/lib"
+# shellcheck source=lib/plan.sh
+source "$SCRIPT_DIR/lib/plan.sh"
+# shellcheck source=lib/parse-draft.sh
+source "$SCRIPT_DIR/lib/parse-draft.sh"
 
-# Load libraries (config.sh loaded transitively via token-refresh.sh)
-source "$LIB_DIR/token-refresh.sh"
-source "$LIB_DIR/parse-draft.sh"
-source "$LIB_DIR/api-mutate.sh"
-source "$LIB_DIR/api-verify.sh"
-source "$LIB_DIR/audit-write.sh"
+usage() {
+  sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'
+}
 
-# Colors
-RED='\033[0;31m'
-GREEN='\033[0;32m'
-YELLOW='\033[1;33m'
-BLUE='\033[0;34m'
-BOLD='\033[1m'
-DIM='\033[2m'
-NC='\033[0m'
+CMD=""
+TARGET=""
+CONFIRM_CODE=""
+CONFIRM_BUDGETS=false
+OVERRIDE_COOLDOWN=false
+ACCOUNT_MISMATCH_OK=false
 
-# ═══════════════════════════════════════════════════════════
-# Parse arguments
-# ═══════════════════════════════════════════════════════════
-DRY_RUN_ONLY=false
-PARSE_ONLY=false
-FORCE=false
-DRAFT_FILE=""
-
-while [[ $# -gt 0 ]]; do
+while [ $# -gt 0 ]; do
   case "$1" in
-    --dry-run)    DRY_RUN_ONLY=true; shift ;;
-    --parse-only) PARSE_ONLY=true; shift ;;
-    --force)      FORCE=true; shift ;;
-    -h|--help)
-      echo "Usage: gads-apply.sh [--dry-run|--parse-only] <draft-file>"
-      echo ""
-      echo "Options:"
-      echo "  --dry-run      Show what would change without executing"
-      echo "  --parse-only   Parse the draft to JSON and exit"
-      echo "  --force        Override certain safety blocks (v2: budget cooldown only)"
-      echo ""
-      echo "The draft file should be a markdown file from workspace/ads/drafts/"
-      echo ""
-      echo "API version: ${GADS_API_VERSION}"
-      exit 0
-      ;;
-    *)
-      DRAFT_FILE="$1"; shift ;;
+    plan|commit|convert|review)
+      if [ -z "$CMD" ]; then CMD="$1"; else TARGET="$1"; fi; shift ;;
+    --dry-run) CMD="plan"; shift ;;
+    --parse-only) CMD="parse"; shift ;;
+    --workspace) GADS_WORKSPACE="${2:?--workspace needs a directory}"; shift 2 ;;
+    --confirm) CONFIRM_CODE="${2:-}"; shift 2 ;;
+    --confirm-budgets) CONFIRM_BUDGETS=true; shift ;;
+    --override-cooldown) OVERRIDE_COOLDOWN=true; shift ;;
+    --account-mismatch-ok) ACCOUNT_MISMATCH_OK=true; shift ;;
+    --force) gads_die 2 "--force was removed. Use --override-cooldown (budget cooldown only; recorded in the plan)." ;;
+    -h|--help) usage; exit 0 ;;
+    -*) echo "Unknown option: $1" >&2; usage >&2; exit 2 ;;
+    *) TARGET="$1"; shift ;;
   esac
 done
+[ -n "$CMD" ] || CMD="legacy"
+[ -n "$TARGET" ] || { usage >&2; exit 2; }
 
-if [ -z "$DRAFT_FILE" ]; then
-  echo -e "${RED}ERROR: No draft file specified${NC}"
-  echo "Usage: gads-apply.sh [--dry-run|--parse-only] <draft-file>"
-  exit 1
-fi
-
-# Resolve relative paths against project root
-if [[ "$DRAFT_FILE" != /* ]]; then
-  DRAFT_FILE="${PROJECT_ROOT}/${DRAFT_FILE}"
-fi
-
-if [ ! -f "$DRAFT_FILE" ]; then
-  echo -e "${RED}ERROR: Draft file not found: ${DRAFT_FILE}${NC}"
-  exit 1
-fi
-
-# ═══════════════════════════════════════════════════════════
-# Step 1: Parse the draft
-# ═══════════════════════════════════════════════════════════
-echo -e "${BOLD}═══════════════════════════════════════════════════════════${NC}"
-echo -e "${BOLD} Google Ads Copilot — Apply Layer (API ${GADS_API_VERSION})${NC}"
-echo -e "${BOLD}═══════════════════════════════════════════════════════════${NC}"
-echo ""
-echo -e "${BLUE}Step 1: Parsing draft...${NC}"
-
-PARSED=$(parse_draft "$DRAFT_FILE")
-CUSTOMER_ID=$(echo "$PARSED" | jq -r '.customer_id')
-CUSTOMER_NAME=$(echo "$PARSED" | jq -r '.customer_name')
-ACTION_COUNT=$(echo "$PARSED" | jq -r '.action_count')
-DRAFT_STATUS=$(echo "$PARSED" | jq -r '.status')
-BUDGET_POLICY=$(echo "$PARSED" | jq -c '.meta.budget_policy // {}')
-ALLOW_NET_INCREASE=$(echo "$BUDGET_POLICY" | jq -r '.allow_net_increase // false')
-MAX_NET_INCREASE_PCT=$(echo "$BUDGET_POLICY" | jq -r '.max_net_increase_pct // 10')
-
-echo "  Account:  ${CUSTOMER_NAME} (${CUSTOMER_ID})"
-echo "  Actions:  ${ACTION_COUNT}"
-echo "  Status:   ${DRAFT_STATUS}"
-
-if [ "$ACTION_COUNT" -eq 0 ]; then
-  echo -e "${YELLOW}No actions found in draft. Nothing to apply.${NC}"
-  exit 0
-fi
-
-if $PARSE_ONLY; then
-  echo ""
-  echo "$PARSED" | jq '.'
-  exit 0
-fi
-
-WORKSPACE_DIR="${PROJECT_ROOT}/workspace/ads"
-ACCOUNT_FILE="${WORKSPACE_DIR}/account.md"
-DRAFT_INDEX_FILE="${WORKSPACE_DIR}/drafts/_index.md"
-REVERSAL_REGISTRY_FILE="${WORKSPACE_DIR}/audit-trail/reversal-registry.json"
-
-_lower() { tr '[:upper:]' '[:lower:]'; }
-
-_abs_int() {
-  local n="$1"
-  if [ "$n" -lt 0 ]; then
-    echo $(( -1 * n ))
-  else
-    echo "$n"
-  fi
-}
-
-_pct_change_int() {
-  # Returns a signed integer percent change, rounded to nearest int.
-  local current="$1"
-  local proposed="$2"
-  awk -v c="$current" -v p="$proposed" 'BEGIN {
-    if (c <= 0) { print 0; exit }
-    pct = ((p - c) / c) * 100.0
-    if (pct >= 0) { print int(pct + 0.5) } else { print int(pct - 0.5) }
-  }'
-}
-
-_last_budget_change_epoch_for_campaign() {
-  local campaign_name="$1"
-  if [ ! -f "$REVERSAL_REGISTRY_FILE" ]; then
-    echo ""
+resolve_draft_path() {
+  local d="$1"
+  if [ -f "$d" ]; then
+    (cd "$(dirname "$d")" && printf '%s/%s\n' "$(pwd)" "$(basename "$d")")
     return 0
   fi
-
-  local last_iso
-  last_iso=$(jq -r --arg c "$campaign_name" '
-    [.reversals[]? | select(.action == "SET_CAMPAIGN_DAILY_BUDGET" and .campaignName == $c) | .appliedAt]
-    | sort
-    | last // empty
-  ' "$REVERSAL_REGISTRY_FILE" 2>/dev/null)
-
-  if [ -z "$last_iso" ]; then
-    echo ""
+  gads_resolve_workspace
+  if [ -f "$GADS_WORKSPACE/drafts/$(basename "$d")" ]; then
+    printf '%s\n' "$GADS_WORKSPACE/drafts/$(basename "$d")"
     return 0
   fi
-
-  gads_epoch_from_iso "$last_iso"
+  gads_die 1 "Draft file not found: $d"
 }
 
+# ═════════════════════════════════════════════════════════════════════════
+# Guardrail helpers
+# ═════════════════════════════════════════════════════════════════════════
 _tracking_confidence_ok_for_budgets() {
-  if [ ! -f "$ACCOUNT_FILE" ]; then
-    return 1
-  fi
-
-  local tc
-  tc=$(gads_markdown_field "$ACCOUNT_FILE" "Tracking confidence" 2>/dev/null || true)
-  tc=$(printf '%s' "$tc" | _lower | tr -d '[]' | awk '{print $1}')
-
+  local account_file="$GADS_WORKSPACE/account.md" tc
+  [ -f "$account_file" ] || return 1
+  tc=$(gads_markdown_field "$account_file" "Tracking confidence" 2>/dev/null || true)
+  tc=$(printf '%s' "$tc" | tr '[:upper:]' '[:lower:]' | sed -e 's/^[[:space:]]*\[\{0,1\}//' -e 's/\]\{0,1\}[[:space:]]*$//')
+  # The template placeholder "[High | Medium | Low | Broken]" must never count as High.
+  case "$tc" in
+    *'|'*) return 1 ;;
+  esac
+  tc=$(printf '%s' "$tc" | awk '{print $1}')
   case "$tc" in
     high|medium) return 0 ;;
     *) return 1 ;;
@@ -180,673 +96,620 @@ _tracking_confidence_ok_for_budgets() {
 }
 
 _has_pending_tracking_drafts() {
-  if [ ! -f "$DRAFT_INDEX_FILE" ]; then
-    # Fail closed for budget actions: if we can't determine pending tracking work, block.
-    return 0
-  fi
-
-  # Any "tracking" draft in Proposed or Approved blocks budget applies.
+  local index_file="$GADS_WORKSPACE/drafts/_index.md"
+  # Fail closed: if we cannot tell, assume tracking work is pending.
+  [ -f "$index_file" ] || return 0
   awk '
-    $0 == "## Proposed" { sec = "proposed"; next }
-    $0 == "## Approved" { sec = "approved"; next }
-    $0 ~ /^## / { sec = ""; next }
-    (sec == "proposed" || sec == "approved") && tolower($0) ~ /tracking/ { found = 1 }
+    $0 == "## Proposed" { sec = "p"; next }
+    $0 == "## Approved" { sec = "a"; next }
+    /^## / { sec = ""; next }
+    /^[[:space:]]*<!--/ { next }
+    (sec == "p" || sec == "a") && tolower($0) ~ /tracking/ { found = 1 }
     END { exit(found ? 0 : 1) }
-  ' "$DRAFT_INDEX_FILE"
+  ' "$index_file"
 }
 
-# ═══════════════════════════════════════════════════════════
-# Step 2: Validate & resolve IDs
-# ═══════════════════════════════════════════════════════════
-echo ""
-echo -e "${BLUE}Step 2: Validating and resolving resource IDs...${NC}"
+_pct_change_int() {
+  awk -v c="$1" -v p="$2" 'BEGIN {
+    pct = ((p - c) / c) * 100.0
+    if (pct >= 0) { print int(pct + 0.5) } else { print int(pct - 0.5) }
+  }'
+}
 
-# Budget gating (fail closed unless dry-run).
-BUDGET_COUNT=$(echo "$PARSED" | jq '[.actions[] | select(.type == "SET_CAMPAIGN_DAILY_BUDGET")] | length')
-if [ "$BUDGET_COUNT" -gt 0 ]; then
-  if ! _tracking_confidence_ok_for_budgets; then
-    msg="Budget actions blocked: tracking confidence must be Medium/High in workspace/ads/account.md"
-    if $DRY_RUN_ONLY; then
-      echo -e "${YELLOW}⚠️  ${msg} (dry-run continues)${NC}"
-    else
-      echo -e "${RED}ERROR: ${msg}${NC}"
-      exit 1
-    fi
-  fi
+_abs_int() { local n="$1"; [ "$n" -lt 0 ] && n=$((-n)); printf '%s\n' "$n"; }
 
-  if _has_pending_tracking_drafts; then
-    msg="Budget actions blocked: pending tracking draft(s) exist in workspace/ads/drafts/_index.md"
-    if $DRY_RUN_ONLY; then
-      echo -e "${YELLOW}⚠️  ${msg} (dry-run continues)${NC}"
-    else
-      echo -e "${RED}ERROR: ${msg}${NC}"
-      exit 1
-    fi
-  fi
-fi
+# Last budget change (epoch) for account + campaign id; cooldown counts every
+# applied change, including ones that were later undone (the budget did move).
+_last_budget_change_epoch() {
+  local cid="$1" campaign_id="$2" last
+  audit_paths
+  [ -f "$REGISTRY_FILE" ] || return 0
+  last=$(jq -r --arg a "$cid" --arg c "$campaign_id" '
+    [.reversals[]? | select(.action == "SET_CAMPAIGN_DAILY_BUDGET" and ((.accountId // "") | tostring) == $a
+       and ((.campaignId // "") | tostring) == $c) | .appliedAt] | sort | last // empty' "$REGISTRY_FILE")
+  [ -n "$last" ] || return 0
+  # Unparseable timestamps fail closed (treated as "just now").
+  gads_epoch_from_iso "$last" || gads_now_epoch
+}
 
-# Get access token (validates credentials)
-ACCESS_TOKEN=$(get_access_token)
-echo "  ✅ OAuth2 token acquired"
+# ═════════════════════════════════════════════════════════════════════════
+# Resolve one manifest action into a plan action
+# ═════════════════════════════════════════════════════════════════════════
+# Prints the plan action JSON. Returns 1 on a lookup *error* (aborts the plan).
+_invalid() {
+  # _invalid ACTION CODE REASON
+  printf '%s' "$1" | jq -c --arg c "$2" --arg r "$3" '. + {status: "invalid", code: $c, reason: $r}'
+}
 
-# Build a resolved actions array with IDs
-RESOLVED_ACTIONS="[]"
-VALIDATION_ERRORS=0
+_one_match() {
+  # _one_match LOOKUP_JSON WHAT NAME → prints "ok" | "none" | "ambiguous:N"
+  local n
+  n=$(printf '%s' "$1" | jq -r '.count')
+  if [ "$n" -eq 1 ]; then echo ok
+  elif [ "$n" -eq 0 ]; then echo none
+  else echo "ambiguous:$n"; fi
+}
 
-for i in $(seq 0 $((ACTION_COUNT - 1))); do
-  action=$(echo "$PARSED" | jq ".actions[$i]")
-  action_type=$(echo "$action" | jq -r '.type')
-  campaign_name=$(echo "$action" | jq -r '.campaign')
-  keyword=$(echo "$action" | jq -r '.keyword // empty')
-  match_type=$(echo "$action" | jq -r '.match_type // empty')
-  scope=$(echo "$action" | jq -r '.scope')
-  adgroup_name=$(echo "$action" | jq -r '.adgroup // empty')
-  proposed_budget_micros=$(echo "$action" | jq -r '.proposed_daily_budget_micros // empty')
+resolve_action() {
+  local cid="$1" a="$2"
+  local mtype campaign adgroup keyword match base
+  mtype=$(printf '%s' "$a" | jq -r '.manifest_type')
+  campaign=$(printf '%s' "$a" | jq -r '.campaign')
+  adgroup=$(printf '%s' "$a" | jq -r '.adgroup // ""')
+  keyword=$(printf '%s' "$a" | jq -r '.keyword // ""')
+  match=$(printf '%s' "$a" | jq -r '.match_type')
 
-  # Resolve campaign ID
-  campaign_id=$(lookup_campaign_id "$CUSTOMER_ID" "$campaign_name")
-  if [ -z "$campaign_id" ]; then
-    echo -e "  ${RED}❌ Campaign not found: \"${campaign_name}\"${NC}"
-    action=$(echo "$action" | jq '. + {valid: false, error: "Campaign not found"}')
-    VALIDATION_ERRORS=$((VALIDATION_ERRORS + 1))
-  else
-    action=$(echo "$action" | jq --arg cid "$campaign_id" '. + {campaign_id: $cid}')
-    echo -e "  ✅ Campaign: \"${campaign_name}\" → ID ${campaign_id}"
-  fi
+  base=$(printf '%s' "$a" | jq -c --arg t "$mtype" '{
+      index, id: .manifest_id, type: $t, reason_text: .reason,
+      targets: {campaign, adgroup, keyword, match_type, proposed_daily_budget_micros},
+      guardrails, resolved: {}, state_ref: null, pre_state: null, post_state: null, mutation: null,
+      target: (if $t == "SET_CAMPAIGN_DAILY_BUDGET" or $t == "ADD_NEGATIVE_CAMPAIGN" then "Campaign: " + .campaign
+               elif $t == "PAUSE_ADGROUP" then "Campaign: " + .campaign
+               else "AG: " + .adgroup + " (" + .campaign + ")" end),
+      detail: (if $t == "SET_CAMPAIGN_DAILY_BUDGET" then "" elif $t == "PAUSE_ADGROUP" then .adgroup
+               else "\"" + .keyword + "\" [" + .match_type + "]" end),
+      status: "valid", code: "ok", reason: ""
+    }')
 
-  # Resolve campaign budget info + enforce budget guardrails
-  if [ "$action_type" = "SET_CAMPAIGN_DAILY_BUDGET" ]; then
-    if [ -z "$proposed_budget_micros" ] || [[ ! "$proposed_budget_micros" =~ ^[0-9]+$ ]]; then
-      echo -e "  ${RED}❌ Proposed budget micros missing/invalid for: \"${campaign_name}\"${NC}"
-      action=$(echo "$action" | jq '. + {valid: false, error: "Proposed budget micros missing/invalid"}')
-      VALIDATION_ERRORS=$((VALIDATION_ERRORS + 1))
-    else
-      budget_info=$(lookup_campaign_budget_info "$CUSTOMER_ID" "$campaign_name")
-      if [ -z "$budget_info" ]; then
-        echo -e "  ${RED}❌ Campaign budget not found: \"${campaign_name}\"${NC}"
-        action=$(echo "$action" | jq '. + {valid: false, error: "Campaign budget not found"}')
-        VALIDATION_ERRORS=$((VALIDATION_ERRORS + 1))
-      else
-        current_micros=$(echo "$budget_info" | jq -r '.current_micros')
-        budget_rn=$(echo "$budget_info" | jq -r '.budget_resource_name')
-        explicitly_shared=$(echo "$budget_info" | jq -r '.explicitly_shared // false')
-
-        if [ "$explicitly_shared" = "true" ]; then
-          echo -e "  ${RED}❌ Shared campaign budgets are out of scope: \"${campaign_name}\"${NC}"
-          action=$(echo "$action" | jq '. + {valid: false, error: "Shared campaign budget is out of scope"}')
-          VALIDATION_ERRORS=$((VALIDATION_ERRORS + 1))
-          RESOLVED_ACTIONS=$(echo "$RESOLVED_ACTIONS" | jq --argjson a "$action" '. + [$a]')
-          continue
-        fi
-
-        delta_micros=$((proposed_budget_micros - current_micros))
-        pct_change=$(_pct_change_int "$current_micros" "$proposed_budget_micros")
-
-        action=$(echo "$action" | jq \
-          --arg rn "$budget_rn" \
-          --argjson cur "$current_micros" \
-          --argjson prop "$proposed_budget_micros" \
-          --argjson delta "$delta_micros" \
-          --argjson pct "$pct_change" \
-          '. + {
-            campaign_budget_resource_name: $rn,
-            current_daily_budget_micros: $cur,
-            proposed_daily_budget_micros: $prop,
-            budget_delta_micros: $delta,
-            budget_pct_change: $pct
-          }')
-
-        max_pct=$(echo "$action" | jq -r '.guardrails.max_pct_change // 30')
-        cooldown_days=$(echo "$action" | jq -r '.guardrails.cooldown_days // 7')
-
-        pct_abs=$(_abs_int "$pct_change")
-        if [ "$pct_abs" -gt "$max_pct" ]; then
-          echo -e "  ${RED}❌ Budget change exceeds cap for \"${campaign_name}\": ${pct_change}% (cap ${max_pct}%)${NC}"
-          action=$(echo "$action" | jq --arg msg "Budget change exceeds cap (${max_pct}%)" '. + {valid: false, error: $msg}')
-          VALIDATION_ERRORS=$((VALIDATION_ERRORS + 1))
-        else
-          # No-op guardrail: require at least max(5% of current, 5 units) movement.
-          min_abs_pct=$(( (current_micros * 5 + 99) / 100 ))
-          min_abs_units=5000000
-          min_abs="$min_abs_pct"
-          if [ "$min_abs" -lt "$min_abs_units" ]; then
-            min_abs="$min_abs_units"
-          fi
-
-          delta_abs=$(_abs_int "$delta_micros")
-          if [ "$delta_abs" -lt "$min_abs" ]; then
-            echo -e "  ${YELLOW}⏭️  Budget change is too small (noop) for \"${campaign_name}\"${NC}"
-            action=$(echo "$action" | jq '. + {valid: false, error: "No-op budget change (below min delta)"}')
-            VALIDATION_ERRORS=$((VALIDATION_ERRORS + 1))
-          fi
-
-          # Cooldown guardrail: block repeated budget changes to same campaign.
-          last_epoch=$(_last_budget_change_epoch_for_campaign "$campaign_name")
-          if [ -n "$last_epoch" ]; then
-            now_epoch=$(date +%s)
-            age_days=$(( (now_epoch - last_epoch) / 86400 ))
-            if [ "$age_days" -lt "$cooldown_days" ] && ! $FORCE; then
-              echo -e "  ${RED}❌ Budget cooldown violation for \"${campaign_name}\": last change ${age_days}d ago (cooldown ${cooldown_days}d)${NC}"
-              action=$(echo "$action" | jq --arg msg "Budget cooldown violation (${cooldown_days}d)" '. + {valid: false, error: $msg}')
-              VALIDATION_ERRORS=$((VALIDATION_ERRORS + 1))
-            fi
-          fi
-        fi
-      fi
-    fi
-  fi
-
-  # Resolve ad group ID if needed
-  if [ "$scope" = "AD_GROUP" ] && [ -n "$adgroup_name" ]; then
-    adgroup_id=$(lookup_adgroup_id "$CUSTOMER_ID" "$campaign_name" "$adgroup_name")
-    if [ -z "$adgroup_id" ]; then
-      echo -e "  ${RED}❌ Ad group not found: \"${adgroup_name}\"${NC}"
-      action=$(echo "$action" | jq '. + {valid: false, error: "Ad group not found"}')
-      VALIDATION_ERRORS=$((VALIDATION_ERRORS + 1))
-    else
-      action=$(echo "$action" | jq --arg agid "$adgroup_id" '. + {adgroup_id: $agid}')
-    fi
-  fi
-
-  # For keyword pause actions, resolve the keyword criterion ID
-  if [ "$action_type" = "PAUSE_KEYWORD" ] && [ -n "$adgroup_name" ]; then
-    criterion_id=$(lookup_keyword_criterion_id "$CUSTOMER_ID" "$campaign_name" "$adgroup_name" "$keyword" "$match_type")
-    if [ -z "$criterion_id" ]; then
-      echo -e "  ${RED}❌ Keyword criterion not found: \"${keyword}\" [${match_type}]${NC}"
-      action=$(echo "$action" | jq '. + {valid: false, error: "Keyword criterion not found"}')
-      VALIDATION_ERRORS=$((VALIDATION_ERRORS + 1))
-    else
-      action=$(echo "$action" | jq --arg crit "$criterion_id" '. + {criterion_id: $crit}')
-    fi
-  fi
-
-  # For ad group pause actions, resolve the ad group ID
-  if [ "$action_type" = "PAUSE_ADGROUP" ]; then
-    if [ -z "$adgroup_name" ]; then
-      # Use keyword field as the ad group name for pause-draft template format
-      adgroup_name="$keyword"
-    fi
-    if [ -n "$campaign_id" ]; then
-      adgroup_id=$(lookup_adgroup_id "$CUSTOMER_ID" "$campaign_name" "$adgroup_name")
-    else
-      # Fallback: look up without campaign
-      adgroup_id=$(lookup_adgroup_id_by_name "$CUSTOMER_ID" "$adgroup_name")
-    fi
-    if [ -z "$adgroup_id" ]; then
-      echo -e "  ${RED}❌ Ad group not found for pause: \"${adgroup_name}\"${NC}"
-      action=$(echo "$action" | jq '. + {valid: false, error: "Ad group not found for pause"}')
-      VALIDATION_ERRORS=$((VALIDATION_ERRORS + 1))
-    else
-      action=$(echo "$action" | jq --arg agid "$adgroup_id" '. + {adgroup_id: $agid}')
-      echo -e "  ✅ Ad group (pause): \"${adgroup_name}\" → ID ${adgroup_id}"
-    fi
-  fi
-
-  case "$action_type" in
-    ADD_NEGATIVE|SET_CAMPAIGN_DAILY_BUDGET|PAUSE_KEYWORD|PAUSE_ADGROUP)
-      ;;
-    *)
-      echo -e "  ${RED}❌ Unsupported action type: \"${action_type}\"${NC}"
-      action=$(echo "$action" | jq --arg msg "Unsupported action type: ${action_type}" '. + {valid: false, error: $msg}')
-      VALIDATION_ERRORS=$((VALIDATION_ERRORS + 1))
-      ;;
+  local lc m campaign_id
+  lc=$(lookup_campaign "$cid" "$campaign") || return $?
+  m=$(_one_match "$lc")
+  case "$m" in
+    none) _invalid "$base" not_found "campaign not found: \"$campaign\""; return 0 ;;
+    ambiguous:*) _invalid "$base" ambiguous "ambiguous: ${m#ambiguous:} matches (campaigns named \"$campaign\")"; return 0 ;;
   esac
+  campaign_id=$(printf '%s' "$lc" | jq -r '.rows[0].campaign_id')
+  base=$(printf '%s' "$base" | jq -c --argjson r "$(printf '%s' "$lc" | jq -c '.rows[0]')" \
+    '.resolved += {campaign_id: $r.campaign_id, campaign_resource_name: $r.campaign_resource_name}')
 
-  # Mark as valid if no errors added
-  action=$(echo "$action" | jq 'if .valid == null then . + {valid: true} else . end')
-
-  RESOLVED_ACTIONS=$(echo "$RESOLVED_ACTIONS" | jq --argjson a "$action" '. + [$a]')
-done
-
-VALID_COUNT=$(echo "$RESOLVED_ACTIONS" | jq '[.[] | select(.valid == true)] | length')
-echo ""
-echo "  Valid actions: ${VALID_COUNT}/${ACTION_COUNT}"
-
-if [ "$VALID_COUNT" -eq 0 ]; then
-  echo -e "${RED}No valid actions. Cannot proceed.${NC}"
-  exit 1
-fi
-
-# Budget policy guardrail (v2 default): stay budget-neutral unless the manifest
-# explicitly opts into a bounded net increase.
-VALID_BUDGET_COUNT=$(echo "$RESOLVED_ACTIONS" | jq '[.[] | select(.valid == true and .type == "SET_CAMPAIGN_DAILY_BUDGET")] | length')
-if [ "$VALID_BUDGET_COUNT" -gt 0 ]; then
-  SUM_CURRENT=$(echo "$RESOLVED_ACTIONS" | jq '[.[] | select(.valid == true and .type == "SET_CAMPAIGN_DAILY_BUDGET") | .current_daily_budget_micros] | add // 0')
-  SUM_PROPOSED=$(echo "$RESOLVED_ACTIONS" | jq '[.[] | select(.valid == true and .type == "SET_CAMPAIGN_DAILY_BUDGET") | .proposed_daily_budget_micros] | add // 0')
-  NET_DELTA=$((SUM_PROPOSED - SUM_CURRENT))
-  if [ "$NET_DELTA" -ne 0 ]; then
-    if [ "$NET_DELTA" -gt 0 ] && [ "$ALLOW_NET_INCREASE" = "true" ]; then
-      NET_PCT=$(_pct_change_int "$SUM_CURRENT" "$SUM_PROPOSED")
-      if [ "$NET_PCT" -gt "$MAX_NET_INCREASE_PCT" ]; then
-        echo ""
-        echo -e "${RED}ERROR: Budget draft exceeds max allowed net increase.${NC}"
-        echo -e "${RED}  Sum current:  ${SUM_CURRENT} micros${NC}"
-        echo -e "${RED}  Sum proposed: ${SUM_PROPOSED} micros${NC}"
-        echo -e "${RED}  Net change:   +${NET_PCT}% (cap ${MAX_NET_INCREASE_PCT}%)${NC}"
-        exit 1
-      fi
-    else
-      echo ""
-      echo -e "${RED}ERROR: Budget draft is not budget-neutral (v2 default).${NC}"
-      echo -e "${RED}  Sum current:  ${SUM_CURRENT} micros${NC}"
-      echo -e "${RED}  Sum proposed: ${SUM_PROPOSED} micros${NC}"
-      echo -e "${RED}Add meta.budget_policy.allow_net_increase=true only when a bounded net increase is intentional.${NC}"
-      exit 1
-    fi
-  fi
-fi
-
-# ═══════════════════════════════════════════════════════════
-# Step 3: Display dry run
-# ═══════════════════════════════════════════════════════════
-echo ""
-echo -e "${BOLD}═══════════════════════════════════════════════════════════${NC}"
-echo -e "${BOLD} DRY RUN: $(basename "$DRAFT_FILE")${NC}"
-echo -e "${BOLD}═══════════════════════════════════════════════════════════${NC}"
-echo ""
-echo "Account: ${CUSTOMER_NAME} (CID: ${CUSTOMER_ID})"
-echo "Actions: ${VALID_COUNT} valid / ${ACTION_COUNT} total"
-echo ""
-
-printf "%-4s %-16s %-35s %-30s %-6s\n" "#" "Action" "Target" "Detail" "Risk"
-printf "%-4s %-16s %-35s %-30s %-6s\n" "---" "----------------" "-----------------------------------" "------------------------------" "------"
-
-for i in $(seq 0 $((ACTION_COUNT - 1))); do
-  action=$(echo "$RESOLVED_ACTIONS" | jq ".[$i]")
-  valid=$(echo "$action" | jq -r '.valid')
-  index=$(echo "$action" | jq -r '.index')
-  action_type=$(echo "$action" | jq -r '.type')
-  keyword=$(echo "$action" | jq -r '.keyword')
-  match_type=$(echo "$action" | jq -r '.match_type')
-  campaign=$(echo "$action" | jq -r '.campaign')
-  adgroup=$(echo "$action" | jq -r '.adgroup // "-"')
-  current_budget=$(echo "$action" | jq -r '.current_daily_budget_micros // empty')
-  proposed_budget=$(echo "$action" | jq -r '.proposed_daily_budget_micros // empty')
-  budget_pct=$(echo "$action" | jq -r '.budget_pct_change // empty')
-
-  display_type=""
-  display_target=""
-  display_detail=""
-  display_risk="Low"
-
-  case "$action_type" in
-    ADD_NEGATIVE)
-      display_type="ADD NEG"
-      display_target="Campaign: ${campaign}"
-      display_detail="\"${keyword}\" [${match_type}]"
-      ;;
-    SET_CAMPAIGN_DAILY_BUDGET)
-      display_type="BUDGET"
-      display_target="Campaign: ${campaign}"
-      display_detail="${current_budget}->${proposed_budget} (${budget_pct}%)"
-      display_risk="Medium"
-      ;;
-    PAUSE_KEYWORD)
-      display_type="PAUSE KW"
-      display_target="AG: ${adgroup}"
-      display_detail="\"${keyword}\" [${match_type}]"
-      ;;
-    PAUSE_ADGROUP)
-      display_type="PAUSE AG"
-      display_target="Campaign: ${campaign}"
-      display_detail="${adgroup}"
-      ;;
-  esac
-
-  if [ "$valid" = "false" ]; then
-    display_risk="SKIP"
-  fi
-
-  printf "%-4s %-16s %-35s %-30s %-6s\n" "$index" "$display_type" "${display_target:0:35}" "${display_detail:0:30}" "$display_risk"
-done
-
-# ─── Dry Run Summary ───
-echo ""
-echo -e "${BOLD}Summary:${NC}"
-
-# Count by action type
-NEG_COUNT=$(echo "$RESOLVED_ACTIONS" | jq '[.[] | select(.valid == true and .type == "ADD_NEGATIVE")] | length')
-BDG_COUNT=$(echo "$RESOLVED_ACTIONS" | jq '[.[] | select(.valid == true and .type == "SET_CAMPAIGN_DAILY_BUDGET")] | length')
-PAUSE_KW_COUNT=$(echo "$RESOLVED_ACTIONS" | jq '[.[] | select(.valid == true and .type == "PAUSE_KEYWORD")] | length')
-PAUSE_AG_COUNT=$(echo "$RESOLVED_ACTIONS" | jq '[.[] | select(.valid == true and .type == "PAUSE_ADGROUP")] | length')
-SKIP_COUNT=$(echo "$RESOLVED_ACTIONS" | jq '[.[] | select(.valid == false)] | length')
-
-[ "$NEG_COUNT" -gt 0 ] && echo -e "  • ${NEG_COUNT} negative keyword addition(s)"
-[ "$BDG_COUNT" -gt 0 ] && echo -e "  • ${BDG_COUNT} budget change(s)"
-[ "$PAUSE_KW_COUNT" -gt 0 ] && echo -e "  • ${PAUSE_KW_COUNT} keyword pause(s)"
-[ "$PAUSE_AG_COUNT" -gt 0 ] && echo -e "  • ${PAUSE_AG_COUNT} ad group pause(s)"
-[ "$SKIP_COUNT" -gt 0 ] && echo -e "  • ${YELLOW}${SKIP_COUNT} skipped (validation errors)${NC}"
-echo -e "  • Reversibility: ${GREEN}All actions reversible${NC}"
-
-if [ "$BDG_COUNT" -gt 0 ]; then
-  SUM_CURRENT=$(echo "$RESOLVED_ACTIONS" | jq '[.[] | select(.valid == true and .type == "SET_CAMPAIGN_DAILY_BUDGET") | .current_daily_budget_micros] | add // 0')
-  SUM_PROPOSED=$(echo "$RESOLVED_ACTIONS" | jq '[.[] | select(.valid == true and .type == "SET_CAMPAIGN_DAILY_BUDGET") | .proposed_daily_budget_micros] | add // 0')
-  NET_DELTA=$((SUM_PROPOSED - SUM_CURRENT))
-  echo -e "  • Net budget delta (micros): ${NET_DELTA}"
-  if [ "$ALLOW_NET_INCREASE" = "true" ]; then
-    echo -e "  • Budget policy: net increase allowed up to ${MAX_NET_INCREASE_PCT}%"
-  else
-    echo -e "  • Budget policy: budget-neutral only"
-  fi
-fi
-
-if [ "$VALIDATION_ERRORS" -gt 0 ]; then
-  echo ""
-  echo -e "${YELLOW}⚠️  ${VALIDATION_ERRORS} action(s) will be skipped due to validation errors.${NC}"
-fi
-
-echo ""
-echo -e "${RED}⚠️  This will make REAL changes to Google Ads account ${CUSTOMER_ID}.${NC}"
-
-if $DRY_RUN_ONLY; then
-  echo ""
-  echo -e "${BLUE}(Dry run mode — no changes will be made)${NC}"
-  echo ""
-  echo -e "Next steps:"
-  echo -e "  • Remove --dry-run to apply:  ${DIM}gads-apply.sh <draft-file>${NC}"
-  echo -e "  • Review the draft:           ${DIM}cat <draft-file>${NC}"
-  echo -e "  • Check operator status:      ${DIM}gads-status.sh${NC}"
-  exit 0
-fi
-
-# ═══════════════════════════════════════════════════════════
-# Step 4: Human confirmation
-# ═══════════════════════════════════════════════════════════
-echo ""
-if [ "$BDG_COUNT" -gt 0 ]; then
-  echo -n "Type 'confirm budgets' to proceed, or 'cancel' to abort: "
-else
-  echo -n "Type 'confirm' to proceed, or 'cancel' to abort: "
-fi
-read -r confirmation
-
-if [ "$BDG_COUNT" -gt 0 ]; then
-  if [ "$confirmation" != "confirm budgets" ]; then
-    echo -e "${YELLOW}Cancelled. No changes made.${NC}"
-    exit 0
-  fi
-else
-  if [ "$confirmation" != "confirm" ]; then
-    echo -e "${YELLOW}Cancelled. No changes made.${NC}"
-    exit 0
-  fi
-fi
-
-echo ""
-if [ "$BDG_COUNT" -gt 0 ] && $FORCE; then
-  echo -e "${YELLOW}⚠️  --force enabled (budget cooldown override may have been used).${NC}"
-  echo ""
-fi
-
-echo -e "${GREEN}Confirmed. Executing ${VALID_COUNT} actions...${NC}"
-
-# ═══════════════════════════════════════════════════════════
-# Step 5: Execute mutations
-# ═══════════════════════════════════════════════════════════
-init_apply_session "$DRAFT_FILE" "$CUSTOMER_ID" "$CUSTOMER_NAME" "$VALID_COUNT"
-
-SUCCEEDED=0
-FAILED=0
-
-for i in $(seq 0 $((ACTION_COUNT - 1))); do
-  action=$(echo "$RESOLVED_ACTIONS" | jq ".[$i]")
-  valid=$(echo "$action" | jq -r '.valid')
-
-  if [ "$valid" = "false" ]; then
-    log_action_result \
-      "$(echo "$action" | jq -r '.index')" \
-      "$(echo "$action" | jq -r '.type')" \
-      "skipped" \
-      "$(echo "$action" | jq -r '.error // "validation failed"')" \
-      "⏭️ Skipped" \
-      "-"
-    continue
-  fi
-
-  action_type=$(echo "$action" | jq -r '.type')
-  keyword=$(echo "$action" | jq -r '.keyword')
-  match_type=$(echo "$action" | jq -r '.match_type')
-  campaign_name=$(echo "$action" | jq -r '.campaign')
-  campaign_id=$(echo "$action" | jq -r '.campaign_id')
-  adgroup_name=$(echo "$action" | jq -r '.adgroup // empty')
-  adgroup_id=$(echo "$action" | jq -r '.adgroup_id // empty')
-  criterion_id=$(echo "$action" | jq -r '.criterion_id // empty')
-  budget_rn=$(echo "$action" | jq -r '.campaign_budget_resource_name // empty')
-  current_budget=$(echo "$action" | jq -r '.current_daily_budget_micros // empty')
-  proposed_budget=$(echo "$action" | jq -r '.proposed_daily_budget_micros // empty')
-  budget_pct=$(echo "$action" | jq -r '.budget_pct_change // empty')
-  action_index=$(echo "$action" | jq -r '.index')
-
-  if [ "$action_type" = "SET_CAMPAIGN_DAILY_BUDGET" ]; then
-    echo -n "  [${action_index}] ${action_type}: ${campaign_name} (${current_budget}->${proposed_budget}) ... "
-  else
-    echo -n "  [${action_index}] ${action_type}: \"${keyword}\" ... "
-  fi
-
-  result=""
-  resource_name=""
-  reversal_id=$(next_reversal_id)
-
-  case "$action_type" in
-    ADD_NEGATIVE)
-      if [ "$(echo "$action" | jq -r '.scope')" = "AD_GROUP" ]; then
-        result=$(mutate_add_negative_adgroup "$CUSTOMER_ID" "$adgroup_id" "$keyword" "$match_type")
-      else
-        result=$(mutate_add_negative_campaign "$CUSTOMER_ID" "$campaign_id" "$keyword" "$match_type")
-      fi
-      ;;
-    SET_CAMPAIGN_DAILY_BUDGET)
-      result=$(mutate_set_campaign_budget_micros "$CUSTOMER_ID" "$budget_rn" "$proposed_budget")
-      ;;
-    PAUSE_KEYWORD)
-      result=$(mutate_pause_keyword "$CUSTOMER_ID" "$adgroup_id" "$criterion_id")
-      ;;
-    PAUSE_ADGROUP)
-      result=$(mutate_pause_adgroup "$CUSTOMER_ID" "$adgroup_id")
-      ;;
-  esac
-
-  success=$(echo "$result" | jq -r '.success')
-  resource_name=$(echo "$result" | jq -r '.resource_name // empty')
-  already_exists=$(echo "$result" | jq -r '.already_exists // false')
-
-  if [ "$success" = "true" ]; then
-    if [ "$already_exists" = "true" ]; then
-      echo -e "${YELLOW}already exists${NC}"
-      log_action_result "$action_index" "$action_type" "$campaign_name" "\"$keyword\" [$match_type]" "⏭️ Already exists" "-"
-    else
-      echo -e "${GREEN}✅${NC}"
-      SUCCEEDED=$((SUCCEEDED + 1))
-
-      # Build reversal record
-      reversal_action=""
-      reversal_resource=""
-      case "$action_type" in
-        ADD_NEGATIVE)
-          if [ "$(echo "$action" | jq -r '.scope')" = "AD_GROUP" ]; then
-            reversal_action="REMOVE_NEGATIVE_ADGROUP"
-          else
-            reversal_action="REMOVE_NEGATIVE_CAMPAIGN"
-          fi
-          reversal_resource="$resource_name"
-          ;;
-        SET_CAMPAIGN_DAILY_BUDGET)
-          reversal_action="RESTORE_CAMPAIGN_DAILY_BUDGET"
-          reversal_resource="$budget_rn"
-          ;;
-        PAUSE_KEYWORD)
-          reversal_action="ENABLE_KEYWORD"
-          reversal_resource="$resource_name"
-          ;;
-        PAUSE_ADGROUP)
-          reversal_action="ENABLE_ADGROUP"
-          reversal_resource="$resource_name"
-          ;;
+  local la adgroup_id adgroup_rn adgroup_status
+  case "$mtype" in
+    ADD_NEGATIVE_ADGROUP|PAUSE_KEYWORD|PAUSE_ADGROUP)
+      la=$(lookup_adgroup "$cid" "$campaign_id" "$adgroup") || return $?
+      m=$(_one_match "$la")
+      case "$m" in
+        none) _invalid "$base" not_found "ad group not found in \"$campaign\": \"$adgroup\""; return 0 ;;
+        ambiguous:*) _invalid "$base" ambiguous "ambiguous: ${m#ambiguous:} matches (ad groups named \"$adgroup\")"; return 0 ;;
       esac
-
-      # For budgets, store before/after in reversal record; keep keyword/match fields stable for registry tooling.
-      if [ "$action_type" = "SET_CAMPAIGN_DAILY_BUDGET" ]; then
-        keyword="-"
-        match_type="N/A"
-      fi
-
-      reversal_record=$(jq -n \
-        --arg id "$reversal_id" \
-        --arg action "$action_type" \
-        --arg keyword "$keyword" \
-        --arg matchType "$match_type" \
-        --arg scope "$(echo "$action" | jq -r '.scope')" \
-        --arg campaignName "$campaign_name" \
-        --arg campaignId "$campaign_id" \
-        --arg accountId "$CUSTOMER_ID" \
-        --arg appliedAt "$(gads_now_iso)" \
-        --arg draftSource "$(basename "$DRAFT_FILE")" \
-        --arg reversalAction "$reversal_action" \
-        --arg reversalResource "$reversal_resource" \
-        --arg resourceName "$resource_name" \
-        --arg budgetResourceName "$budget_rn" \
-        --argjson beforeMicros "${current_budget:-0}" \
-        --argjson afterMicros "${proposed_budget:-0}" \
-        '{
-          id: $id,
-          action: $action,
-          keyword: $keyword,
-          matchType: $matchType,
-          scope: $scope,
-          campaignName: $campaignName,
-          campaignId: $campaignId,
-          accountId: $accountId,
-          appliedAt: $appliedAt,
-          appliedBy: "operator",
-          draftSource: $draftSource,
-          reversalAction: $reversalAction,
-          reversalResourceName: $reversalResource,
-          resourceName: $resourceName,
-          budgetResourceName: (if $budgetResourceName == "" then null else $budgetResourceName end),
-          beforeMicros: $beforeMicros,
-          afterMicros: $afterMicros,
-          status: "active",
-          undoneAt: null
-        }')
-
-      add_reversal_record "$reversal_record"
-      if [ "$action_type" = "SET_CAMPAIGN_DAILY_BUDGET" ]; then
-        log_action_result "$action_index" "$action_type" "$campaign_name" "${current_budget}->${proposed_budget} (${budget_pct}%)" "✅ Applied" "$reversal_id" "$budget_rn"
-      else
-        log_action_result "$action_index" "$action_type" "$campaign_name" "\"$keyword\" [$match_type]" "✅ Applied" "$reversal_id" "$resource_name"
-      fi
-    fi
-  else
-    error=$(echo "$result" | jq -r '.error // "Unknown"')
-    echo -e "${RED}❌ ${error}${NC}"
-    FAILED=$((FAILED + 1))
-    if [ "$action_type" = "SET_CAMPAIGN_DAILY_BUDGET" ]; then
-      log_action_result "$action_index" "$action_type" "$campaign_name" "${current_budget}->${proposed_budget} (${budget_pct}%)" "❌ Failed: $error" "-"
-    else
-      log_action_result "$action_index" "$action_type" "$campaign_name" "\"$keyword\" [$match_type]" "❌ Failed: $error" "-"
-    fi
-  fi
-
-  # Rate limit: small delay between mutations
-  sleep 0.5
-done
-
-# ═══════════════════════════════════════════════════════════
-# Step 6: Verify
-# ═══════════════════════════════════════════════════════════
-echo ""
-echo -e "${BLUE}Step 6: Verifying changes...${NC}"
-
-VERIFY_PASS=0
-VERIFY_FAIL=0
-
-for i in $(seq 0 $((ACTION_COUNT - 1))); do
-  action=$(echo "$RESOLVED_ACTIONS" | jq ".[$i]")
-  valid=$(echo "$action" | jq -r '.valid')
-  [ "$valid" = "false" ] && continue
-
-  action_type=$(echo "$action" | jq -r '.type')
-  keyword=$(echo "$action" | jq -r '.keyword')
-  match_type=$(echo "$action" | jq -r '.match_type')
-  campaign_name=$(echo "$action" | jq -r '.campaign')
-  adgroup_name=$(echo "$action" | jq -r '.adgroup // empty')
-  proposed_budget=$(echo "$action" | jq -r '.proposed_daily_budget_micros // empty')
-
-  verify_result=""
-
-  case "$action_type" in
-    ADD_NEGATIVE)
-      if [ "$(echo "$action" | jq -r '.scope')" = "AD_GROUP" ]; then
-        verify_result=$(verify_negative_adgroup_exists "$CUSTOMER_ID" "$campaign_name" "$adgroup_name" "$keyword" "$match_type")
-      else
-        verify_result=$(verify_negative_exists "$CUSTOMER_ID" "$campaign_name" "$keyword" "$match_type")
-      fi
-      ;;
-    SET_CAMPAIGN_DAILY_BUDGET)
-      verify_result=$(verify_campaign_budget_micros "$CUSTOMER_ID" "$campaign_name" "$proposed_budget")
-      ;;
-    PAUSE_KEYWORD)
-      verify_result=$(verify_keyword_paused "$CUSTOMER_ID" "$campaign_name" "$adgroup_name" "$keyword")
-      ;;
-    PAUSE_ADGROUP)
-      verify_result=$(verify_adgroup_paused "$CUSTOMER_ID" "$campaign_name" "$adgroup_name")
+      adgroup_id=$(printf '%s' "$la" | jq -r '.rows[0].adgroup_id')
+      adgroup_rn=$(printf '%s' "$la" | jq -r '.rows[0].adgroup_resource_name')
+      adgroup_status=$(printf '%s' "$la" | jq -r '.rows[0].status')
+      base=$(printf '%s' "$base" | jq -c --arg id "$adgroup_id" --arg rn "$adgroup_rn" \
+        '.resolved += {adgroup_id: $id, adgroup_resource_name: $rn}')
       ;;
   esac
 
-  verified=$(echo "$verify_result" | jq -r '.verified')
-  detail=$(echo "$verify_result" | jq -r '.detail')
+  local ref state op
+  case "$mtype" in
+    ADD_NEGATIVE_CAMPAIGN|ADD_NEGATIVE_ADGROUP)
+      if [ "$mtype" = "ADD_NEGATIVE_CAMPAIGN" ]; then
+        ref=$(jq -n -c --arg c "$campaign_id" --arg t "$keyword" --arg m "$match" '{kind: "negative_campaign", campaign_id: $c, text: $t, match_type: $m}')
+        op=$(gads_op_add_negative_campaign "$cid" "$campaign_id" "$keyword" "$match")
+      else
+        ref=$(jq -n -c --arg a "$adgroup_id" --arg t "$keyword" --arg m "$match" '{kind: "negative_adgroup", adgroup_id: $a, text: $t, match_type: $m}')
+        op=$(gads_op_add_negative_adgroup "$cid" "$adgroup_id" "$keyword" "$match")
+      fi
+      state=$(gads_read_state "$cid" "$ref") || return $?
+      base=$(printf '%s' "$base" | jq -c --argjson ref "$ref" --argjson op "$op" \
+        '. + {state_ref: $ref, pre_state: {negative_exists: false}, post_state: {negative_exists: true}, mutation: $op}')
+      if [ "$(printf '%s' "$state" | jq -r '.negative_exists')" = "true" ]; then
+        printf '%s' "$base" | jq -c --arg rn "$(printf '%s' "$state" | jq -r '.resource_name')" \
+          '. + {status: "noop", code: "already_exists", reason: "already exists", resolved: (.resolved + {existing_resource_name: $rn})}'
+      else
+        printf '%s\n' "$base"
+      fi
+      ;;
+    PAUSE_KEYWORD)
+      local lk kw_rn kw_status
+      lk=$(lookup_keyword "$cid" "$adgroup_id" "$keyword" "$match") || return $?
+      m=$(_one_match "$lk")
+      case "$m" in
+        none) _invalid "$base" not_found "keyword not found: \"$keyword\" [$match] in \"$adgroup\""; return 0 ;;
+        ambiguous:*) _invalid "$base" ambiguous "ambiguous: ${m#ambiguous:} matches (keyword \"$keyword\" [$match])"; return 0 ;;
+      esac
+      kw_rn=$(printf '%s' "$lk" | jq -r '.rows[0].resource_name')
+      kw_status=$(printf '%s' "$lk" | jq -r '.rows[0].status')
+      ref=$(jq -n -c --arg rn "$kw_rn" '{kind: "keyword", resource_name: $rn}')
+      op=$(gads_op_set_status "adGroupCriteria:mutate" "$kw_rn" PAUSED)
+      base=$(printf '%s' "$base" | jq -c --argjson ref "$ref" --argjson op "$op" --arg rn "$kw_rn" \
+        '. + {state_ref: $ref, pre_state: {status: "ENABLED"}, post_state: {status: "PAUSED"}, mutation: $op}
+         | .resolved += {criterion_resource_name: $rn}')
+      case "$kw_status" in
+        ENABLED) printf '%s\n' "$base" ;;
+        PAUSED) printf '%s' "$base" | jq -c '. + {status: "noop", code: "already_paused", reason: "already paused"}' ;;
+        *) _invalid "$base" bad_status "keyword status is ${kw_status}, expected ENABLED" ;;
+      esac
+      ;;
+    PAUSE_ADGROUP)
+      ref=$(jq -n -c --arg rn "$adgroup_rn" '{kind: "adgroup", resource_name: $rn}')
+      op=$(gads_op_set_status "adGroups:mutate" "$adgroup_rn" PAUSED)
+      base=$(printf '%s' "$base" | jq -c --argjson ref "$ref" --argjson op "$op" \
+        '. + {state_ref: $ref, pre_state: {status: "ENABLED"}, post_state: {status: "PAUSED"}, mutation: $op}')
+      case "$adgroup_status" in
+        ENABLED) printf '%s\n' "$base" ;;
+        PAUSED) printf '%s' "$base" | jq -c '. + {status: "noop", code: "already_paused", reason: "already paused"}' ;;
+        *) _invalid "$base" bad_status "ad group status is ${adgroup_status}, expected ENABLED" ;;
+      esac
+      ;;
+    SET_CAMPAIGN_DAILY_BUDGET)
+      local row budget_rn current shared proposed
+      row=$(printf '%s' "$lc" | jq -c '.rows[0]')
+      budget_rn=$(printf '%s' "$row" | jq -r '.budget_resource_name')
+      current=$(printf '%s' "$row" | jq -r '.amount_micros')
+      shared=$(printf '%s' "$row" | jq -r '.explicitly_shared')
+      proposed=$(printf '%s' "$a" | jq -r '.proposed_daily_budget_micros')
+      if [ -z "$budget_rn" ]; then _invalid "$base" not_found "campaign budget not found"; return 0; fi
+      ref=$(jq -n -c --arg rn "$budget_rn" '{kind: "budget", resource_name: $rn}')
+      op=$(gads_op_set_budget "$budget_rn" "$proposed")
+      base=$(printf '%s' "$base" | jq -c --argjson ref "$ref" --argjson op "$op" --arg rn "$budget_rn" \
+        --argjson cur "$current" --argjson prop "$proposed" '
+        . + {state_ref: $ref, pre_state: {amount_micros: $cur, explicitly_shared: false},
+             post_state: {amount_micros: $prop, explicitly_shared: false}, mutation: $op,
+             budget: {current_micros: $cur, proposed_micros: $prop, delta_micros: ($prop - $cur)},
+             detail: "\($cur) -> \($prop) micros"}
+        | .resolved += {budget_resource_name: $rn}')
+      if [ "$shared" = "true" ]; then _invalid "$base" shared_budget "shared campaign budgets are out of scope"; return 0; fi
+      if [ "$current" -le 0 ]; then _invalid "$base" budget_unknown "current budget is 0/unknown"; return 0; fi
 
-  if [ "$verified" = "true" ]; then
-    echo -e "  ${GREEN}✅ ${detail}${NC}"
-    VERIFY_PASS=$((VERIFY_PASS + 1))
-  else
-    echo -e "  ${YELLOW}⚠️  ${detail}${NC}"
-    VERIFY_FAIL=$((VERIFY_FAIL + 1))
+      local pct max_pct cooldown_days delta min_abs last_epoch age_days
+      pct=$(_pct_change_int "$current" "$proposed")
+      max_pct=$(printf '%s' "$a" | jq -r '.guardrails.max_pct_change // 30')
+      cooldown_days=$(printf '%s' "$a" | jq -r '.guardrails.cooldown_days // 7')
+      base=$(printf '%s' "$base" | jq -c --argjson p "$pct" '.budget.pct_change = $p | .detail += " (\($p)%)"')
+      if [ "$(_abs_int "$pct")" -gt "${max_pct%.*}" ]; then
+        _invalid "$base" max_pct_change "change of ${pct}% exceeds the ${max_pct}% cap"; return 0
+      fi
+      delta=$((proposed - current))
+      min_abs=$(( (current * 5 + 99) / 100 ))
+      [ "$min_abs" -lt 5000000 ] && min_abs=5000000
+      if [ "$(_abs_int "$delta")" -lt "$min_abs" ]; then
+        _invalid "$base" noop_delta "change below the minimum meaningful delta (${min_abs} micros)"; return 0
+      fi
+      last_epoch=$(_last_budget_change_epoch "$cid" "$campaign_id")
+      if [ -n "$last_epoch" ]; then
+        age_days=$(( ($(gads_now_epoch) - last_epoch) / 86400 ))
+        if [ "$age_days" -lt "${cooldown_days%.*}" ]; then
+          if $OVERRIDE_COOLDOWN; then
+            base=$(printf '%s' "$base" | jq -c --argjson d "$age_days" '. + {cooldown_overridden: true, reason: "cooldown overridden (last change \($d)d ago)"}')
+          else
+            _invalid "$base" cooldown "last budget change ${age_days}d ago (cooldown ${cooldown_days}d)"; return 0
+          fi
+        fi
+      fi
+      printf '%s\n' "$base"
+      ;;
+  esac
+}
+
+# ═════════════════════════════════════════════════════════════════════════
+# plan
+# ═════════════════════════════════════════════════════════════════════════
+blocked() {
+  # blocked GATE MESSAGE
+  echo "BLOCKED (gate: $1): $2" >&2
+  echo "No plan was written. Nothing was changed." >&2
+  exit 1
+}
+
+cmd_plan() {
+  local draft
+  draft=$(resolve_draft_path "$TARGET")
+  gads_require_workspace
+
+  if ! draft_has_manifest "$draft"; then
+    gads_die 2 "Draft has no ## Apply Manifest: $(basename "$draft")
+  Live writes need a manifest. Run: gads-apply.sh convert $draft
+  then add the printed block to the draft and have a human approve it."
   fi
-done
+  local parsed
+  parsed=$(parse_manifest "$draft") || exit 1
 
-# ═══════════════════════════════════════════════════════════
-# Step 7: Finalize audit trail
-# ═══════════════════════════════════════════════════════════
-finalize_apply_session "$SUCCEEDED" "$FAILED"
+  # Approval: manifest approved_by/approved_at (schema 0.3) or "Status: approved".
+  local approved_via=""
+  if printf '%s' "$parsed" | jq -e '
+      (.approved_by | type == "string" and length > 0 and (test("^\\s*<.*>\\s*$") | not) and (test("^\\[.*\\]$") | not))
+      and (.approved_at | type == "string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T"))' >/dev/null; then
+    approved_via="manifest"
+  elif [ "$(printf '%s' "$parsed" | jq -r '.status' | tr '[:upper:]' '[:lower:]')" = "approved" ]; then
+    approved_via="status"
+  fi
+  if [ -z "$approved_via" ]; then
+    gads_die 2 "Draft is not approved: $(basename "$draft")
+  A human must approve it first: set \"approved_by\": \"<name>\" and \"approved_at\": \"<ISO time>\"
+  in the Apply Manifest (draft_version \"0.3\"), or change the header to 'Status: approved'.
+  Agents: never fill these in unless the user explicitly approves this draft."
+  fi
 
-echo ""
-echo -e "${BOLD}═══════════════════════════════════════════════════════════${NC}"
-echo -e "${BOLD} Apply Session Complete${NC}"
-echo -e "${BOLD}═══════════════════════════════════════════════════════════${NC}"
-echo ""
-echo -e "  ${BOLD}Results:${NC}"
-echo "  ├── Executed:  ${SUCCEEDED} succeeded, ${FAILED} failed"
-echo "  ├── Verified:  ${VERIFY_PASS} confirmed, ${VERIFY_FAIL} unconfirmed"
-echo "  └── Skipped:   $((ACTION_COUNT - VALID_COUNT)) (validation errors)"
-echo ""
-echo -e "  ${BOLD}Audit Trail:${NC}"
-echo "  ├── Session:   ${_SESSION_FILE}"
-echo "  ├── Registry:  ${REVERSAL_REGISTRY_FILE}"
-echo "  └── Master:    workspace/ads/audit-trail/_log.md"
-echo ""
+  local cid account_cid
+  cid=$(printf '%s' "$parsed" | jq -r '.customer_id')
+  if [ -f "$GADS_WORKSPACE/account.md" ]; then
+    account_cid=$(gads_normalize_cid "$(gads_markdown_field "$GADS_WORKSPACE/account.md" "Customer ID")")
+  else
+    account_cid=""
+  fi
+  if [ "$account_cid" != "$cid" ]; then
+    if $ACCOUNT_MISMATCH_OK; then
+      gads_warn "draft customer ${cid} does not match workspace account '${account_cid:-missing}' (--account-mismatch-ok)"
+    else
+      gads_die 2 "Account mismatch: draft customer_id ${cid}, workspace/ads/account.md Customer ID '${account_cid:-missing}'.
+  One account per workspace. Pass --account-mismatch-ok only if this is intentional (it is recorded in the plan)."
+    fi
+  fi
 
-# Show reversal IDs for this session
-FIRST_REV=$(jq -r --arg d "$(basename "$DRAFT_FILE")" '[.reversals[]? | select(.status == "active" and .draftSource == $d) | .id] | first // empty' "$REVERSAL_REGISTRY_FILE" 2>/dev/null)
-if [ -n "$FIRST_REV" ]; then
-  echo -e "  ${BOLD}Undo:${NC}"
-  echo "  ├── Single:    gads-undo.sh <rev-ID>"
-  echo "  ├── All:       gads-undo.sh --draft $(basename "$DRAFT_FILE")"
-  echo "  └── List:      gads-undo.sh --list"
+  local budget_count
+  budget_count=$(printf '%s' "$parsed" | jq '[.actions[] | select(.type == "SET_CAMPAIGN_DAILY_BUDGET")] | length')
+  if [ "$budget_count" -gt 0 ]; then
+    _tracking_confidence_ok_for_budgets || blocked tracking_confidence "budget changes need Tracking confidence High or Medium in workspace/ads/account.md"
+    if _has_pending_tracking_drafts; then
+      blocked pending_tracking_drafts "a tracking draft is still Proposed/Approved in workspace/ads/drafts/_index.md (or the index is missing)"
+    fi
+  fi
+
+  printf '%b\n' "${BOLD}═══ Google Ads Copilot — PLAN (API ${GADS_API_VERSION}) ═══${NC}"
+  echo "Draft:    $(basename "$draft")"
+  echo "Account:  $(printf '%s' "$parsed" | jq -r '.customer_name') (${cid})"
+  echo "Approved: $( [ "$approved_via" = "manifest" ] && printf '%s' "$parsed" | jq -r '"by \(.approved_by) at \(.approved_at)"' || echo "Status: approved")"
   echo ""
-fi
 
-if [ "$SUCCEEDED" -gt 0 ] && [ "$FAILED" -eq 0 ] && [ "$VERIFY_FAIL" -eq 0 ]; then
-  echo -e "${GREEN}✅ All actions applied and verified successfully.${NC}"
+  local n i actions="[]" a resolved rc
+  n=$(printf '%s' "$parsed" | jq '.actions | length')
+  i=0
+  while [ "$i" -lt "$n" ]; do
+    a=$(printf '%s' "$parsed" | jq -c ".actions[$i]")
+    rc=0
+    resolved=$(resolve_action "$cid" "$a") || rc=$?
+    if [ "$rc" -ne 0 ]; then
+      echo "ERROR: lookup failed for action $(printf '%s' "$a" | jq -r .manifest_id); aborting. No plan was written." >&2
+      [ "$rc" -eq 3 ] && exit 3
+      exit 1
+    fi
+    actions=$(printf '%s' "$actions" | jq -c --argjson x "$resolved" '. + [$x]')
+    i=$((i + 1))
+  done
+
+  # Budget actions are all-or-nothing: one invalid budget action blocks the set,
+  # so a "neutral" reallocation can never become a net change.
+  if [ "$budget_count" -gt 0 ]; then
+    local bad_budget
+    bad_budget=$(printf '%s' "$actions" | jq -r '[.[] | select(.type == "SET_CAMPAIGN_DAILY_BUDGET" and .status != "valid")] | length')
+    if [ "$bad_budget" -gt 0 ]; then
+      actions=$(printf '%s' "$actions" | jq -c '
+        ([.[] | select(.type == "SET_CAMPAIGN_DAILY_BUDGET" and .status != "valid") | .id] | join(", ")) as $bad
+        | map(if .type == "SET_CAMPAIGN_DAILY_BUDGET" and .status == "valid"
+              then . + {status: "invalid", code: "budget_set_blocked", reason: "budget actions are all-or-nothing; blocked by \($bad)"}
+              else . end)')
+    else
+      local sum_cur sum_prop net allow max_net net_pct
+      sum_cur=$(printf '%s' "$actions" | jq '[.[] | select(.type == "SET_CAMPAIGN_DAILY_BUDGET") | .budget.current_micros] | add')
+      sum_prop=$(printf '%s' "$actions" | jq '[.[] | select(.type == "SET_CAMPAIGN_DAILY_BUDGET") | .budget.proposed_micros] | add')
+      net=$((sum_prop - sum_cur))
+      allow=$(printf '%s' "$parsed" | jq -r '.meta.budget_policy.allow_net_increase // false')
+      max_net=$(printf '%s' "$parsed" | jq -r '.meta.budget_policy.max_net_increase_pct // 10')
+      if [ "$net" -ne 0 ]; then
+        if [ "$net" -gt 0 ] && [ "$allow" = "true" ]; then
+          net_pct=$(_pct_change_int "$sum_cur" "$sum_prop")
+          if [ "$net_pct" -gt "${max_net%.*}" ]; then
+            blocked net_increase_cap "net budget increase +${net_pct}% exceeds max_net_increase_pct ${max_net}% (current ${sum_cur}, proposed ${sum_prop} micros)"
+          fi
+        else
+          blocked budget_neutrality "budget draft is not budget-neutral (current ${sum_cur}, proposed ${sum_prop} micros). Set meta.budget_policy.allow_net_increase=true only for an intentional, bounded increase."
+        fi
+      fi
+    fi
+  fi
+
+  local draft_sha plan_salt plan
+  draft_sha=$(gads_sha256_file "$draft")
+  plan_salt="apply:${draft_sha}"
+  gads_new_hex "$plan_salt"
+  plan=$(jq -n -c \
+    --arg id "plan-$(gads_compact_now)-${GADS_LAST_HEX}" \
+    --arg op "$(gads_operator)" --arg draft "$draft" --arg dname "$(basename "$draft")" \
+    --arg sha "$draft_sha" --arg cid "$cid" --arg cname "$(printf '%s' "$parsed" | jq -r '.customer_name')" \
+    --arg ver "$GADS_API_VERSION" --arg via "$approved_via" \
+    --argjson approval "$(printf '%s' "$parsed" | jq -c '{approved_by, approved_at, header_status: .status}')" \
+    --argjson oc "$OVERRIDE_COOLDOWN" --argjson amo "$ACCOUNT_MISMATCH_OK" \
+    --argjson meta "$(printf '%s' "$parsed" | jq -c '.meta')" \
+    --argjson actions "$actions" '{
+      kind: "apply", plan_id: $id, operator: $op, draft_path: $draft, draft_name: $dname,
+      draft_sha256: $sha, customer_id: $cid, customer_name: $cname, api_version: $ver,
+      approval: ($approval + {via: $via}),
+      flags: {override_cooldown: $oc, account_mismatch_ok: $amo},
+      budget_policy: ($meta.budget_policy // {}),
+      actions: $actions
+    }')
+
+  local vrc=0
+  plan=$(plan_validate_only "$plan") || vrc=$?
+  [ "$vrc" -eq 3 ] && exit 3
+  [ "$vrc" -eq 0 ] || gads_die 1 "validateOnly pass failed; no plan written."
+
+  plan=$(plan_finalize_and_write "$plan")
+  audit_paths
+  local plan_id code valid noop budgets
+  plan_id=$(printf '%s' "$plan" | jq -r '.plan_id')
+  code=$(printf '%s' "$plan" | jq -r '.confirm_code')
+  valid=$(printf '%s' "$plan" | jq '[.actions[] | select(.status == "valid")] | length')
+  noop=$(printf '%s' "$plan" | jq '[.actions[] | select(.status == "noop")] | length')
+  budgets=$(printf '%s' "$plan" | jq '[.actions[] | select(.status == "valid" and .type == "SET_CAMPAIGN_DAILY_BUDGET")] | length')
+
+  plan_print_table "$plan"
   echo ""
-  echo -e "  ${DIM}What to watch for in the next 7 days:${NC}"
-  echo -e "  ${DIM}  • Check search term reports for blocked queries${NC}"
-  echo -e "  ${DIM}  • Monitor that waste queries stop appearing${NC}"
-  echo -e "  ${DIM}  • Run /google-ads daily for a quick health check${NC}"
-elif [ "$FAILED" -gt 0 ]; then
-  echo -e "${YELLOW}⚠️  Some actions failed. Check the session log for details.${NC}"
-  echo "Re-run with the same draft to retry failed actions."
-elif [ "$VERIFY_FAIL" -gt 0 ]; then
-  echo -e "${YELLOW}⚠️  Some verifications didn't confirm. This may be propagation delay.${NC}"
-  echo "Re-check in 5 minutes. Changes usually propagate within 60 seconds."
-fi
+  local vo_note="server-side validateOnly: passed for every valid action"
+  [ "$valid" -gt 0 ] || vo_note="nothing sent to validateOnly"
+  echo "Valid: ${valid}  No-op: ${noop}  Invalid: $(printf '%s' "$plan" | jq '[.actions[] | select(.status == "invalid")] | length')  (${vo_note})"
+  if [ "$budgets" -gt 0 ]; then
+    printf '%s' "$plan" | jq -r '[.actions[] | select(.type == "SET_CAMPAIGN_DAILY_BUDGET" and .status == "valid") | .budget] |
+      "Budget: current \(map(.current_micros) | add) -> proposed \(map(.proposed_micros) | add) micros (net \(map(.delta_micros) | add))"'
+  fi
+  $OVERRIDE_COOLDOWN && echo "NOTE: --override-cooldown is recorded in this plan."
+  echo ""
+  echo "Plan ID:  ${plan_id}"
+  echo "Plan:     ${PLANS_DIR}/${plan_id}.json"
+  echo "Expires:  $(printf '%s' "$plan" | jq -r '.expires_at') (15 minutes)"
+
+  if [ "$valid" -eq 0 ]; then
+    echo ""
+    if [ "$noop" -gt 0 ] && [ "$(printf '%s' "$plan" | jq '[.actions[] | select(.status == "invalid")] | length')" -eq 0 ]; then
+      echo "Nothing to commit: every action is already in the requested state."
+      exit 0
+    fi
+    echo "No valid actions. Nothing to commit."
+    exit 1
+  fi
+
+  echo ""
+  echo "This will make REAL changes to Google Ads account ${cid} when committed."
+  echo "CONFIRM CODE: ${code}"
+  echo ""
+  local budget_flag=""
+  [ "$budgets" -gt 0 ] && budget_flag=" --confirm-budgets"
+  echo "To apply, after the human confirms this code in the conversation:"
+  echo "  $(basename "$0") commit ${plan_id} --confirm ${code}${budget_flag}"
+  if [ -n "${_GADS_PLAN_ID_OUT:-}" ]; then
+    printf '%s\n' "$plan_id" > "$_GADS_PLAN_ID_OUT"
+  fi
+}
+
+# ═════════════════════════════════════════════════════════════════════════
+# commit
+# ═════════════════════════════════════════════════════════════════════════
+_mark_draft_applied() {
+  local draft="$1" plan_id="$2" revs="$3" now day name index tmp
+  now=$(gads_now_iso)
+  day=$(printf '%s' "$now" | cut -c1-10)
+  name=$(basename "$draft")
+  if [ -f "$draft" ]; then
+    printf '\nApplied: %s via plan %s (%s)\n' "$now" "$plan_id" "${revs:-no reversal records}" >> "$draft"
+  fi
+  index="$GADS_WORKSPACE/drafts/_index.md"
+  [ -f "$index" ] || return 0
+  tmp=$(mktemp "${index}.XXXXXX")
+  awk -v name="$name" -v day="$day" -v plan="$plan_id" '
+    BEGIN { moved = "" }
+    $0 == "## Applied" { sec = "applied" }
+    /^## / && $0 != "## Applied" { sec = "" }
+    sec != "applied" && index($0, name) > 0 && /^[[:space:]]*- / {
+      line = $0
+      sub(/- \[ \]/, "- [x]", line)
+      moved = line " (applied " day " via " plan ")"
+      next
+    }
+    { lines[++n] = $0 }
+    END {
+      inserted = 0
+      for (i = 1; i <= n; i++) {
+        print lines[i]
+        if (!inserted && moved != "" && lines[i] == "## Applied") {
+          # keep an HTML comment line directly under the heading
+          if (i + 1 <= n && lines[i + 1] ~ /^<!--/) { i++; print lines[i] }
+          print moved; inserted = 1
+        }
+      }
+      if (!inserted && moved != "") { print ""; print "## Applied"; print moved }
+    }' "$index" > "$tmp" && mv -f "$tmp" "$index"
+}
+
+cmd_commit() {
+  gads_refuse_if_read_only
+  gads_require_workspace
+  local file plan
+  file=$(plan_file_for "$TARGET")
+  plan=$(plan_check_commit "$file" apply "$CONFIRM_CODE") || exit $?
+
+  local draft draft_sha
+  draft=$(printf '%s' "$plan" | jq -r '.draft_path')
+  [ -f "$draft" ] || gads_die 2 "Draft file is gone: ${draft}"
+  draft_sha=$(gads_sha256_file "$draft")
+  if [ "$draft_sha" != "$(printf '%s' "$plan" | jq -r '.draft_sha256')" ]; then
+    gads_die 2 "Draft changed since the plan was made ($(basename "$draft")). Run plan again."
+  fi
+  local budgets
+  budgets=$(printf '%s' "$plan" | jq '[.actions[] | select(.status == "valid" and .type == "SET_CAMPAIGN_DAILY_BUDGET")] | length')
+  if [ "$budgets" -gt 0 ] && ! $CONFIRM_BUDGETS; then
+    gads_die 2 "This plan changes ${budgets} budget(s). Add --confirm-budgets after the human confirms the budget change."
+  fi
+
+  plan_update_file "$file" --arg at "$(gads_now_iso)" '.commit_started_at = $at'
+
+  local cid cname plan_id n i action idx type target detail result status revs="" applied=0 ok=0 attempted=0
+  cid=$(printf '%s' "$plan" | jq -r '.customer_id')
+  cname=$(printf '%s' "$plan" | jq -r '.customer_name')
+  plan_id=$(printf '%s' "$plan" | jq -r '.plan_id')
+  n=$(printf '%s' "$plan" | jq '.actions | length')
+
+  audit_session_start Apply "$(basename "$draft")" "$cid" "$cname" "$n" "$plan_id"
+  printf '%b\n' "${BOLD}═══ Google Ads Copilot — COMMIT ${plan_id} ═══${NC}"
+
+  local results="[]"
+  i=0
+  while [ "$i" -lt "$n" ]; do
+    action=$(printf '%s' "$plan" | jq -c ".actions[$i]")
+    idx=$(printf '%s' "$action" | jq -r '.index')
+    type=$(printf '%s' "$action" | jq -r '.type')
+    target=$(printf '%s' "$action" | jq -r '.target')
+    detail=$(printf '%s' "$action" | jq -r '.detail')
+    status=$(printf '%s' "$action" | jq -r '.status')
+    if [ "$status" != "valid" ]; then
+      audit_log_row "$idx" "$type" "$target" "$detail" "skipped (${status}: $(printf '%s' "$action" | jq -r '.reason'))" "-"
+      echo "  [${idx}] ${type} ${detail}: skipped (${status})"
+      i=$((i + 1))
+      continue
+    fi
+    attempted=$((attempted + 1))
+    local rc=0
+    result=$(commit_one_action "$cid" "$action") || rc=$?
+    if [ "$rc" -eq 3 ]; then
+      audit_log_row "$idx" "$type" "$target" "$detail" "failed: offline guard" "-"
+      exit 3
+    fi
+    status=$(printf '%s' "$result" | jq -r '.status')
+    local rev="-"
+    case "$status" in
+      applied|applied_unverified)
+        applied=$((applied + 1))
+        [ "$status" = "applied" ] && ok=$((ok + 1))
+        next_reversal_id "${plan_id}:$(printf '%s' "$action" | jq -r '.id')"
+        rev="$GADS_LAST_ID"
+        local record
+        record=$(jq -n -c --argjson a "$action" --argjson r "$result" --arg id "$rev" --arg cid "$cid" \
+          --arg at "$(gads_now_iso)" --arg by "$(gads_operator)" --arg draft "$(basename "$draft")" --arg plan "$plan_id" '
+          ($a.type) as $t
+          | ({ADD_NEGATIVE_CAMPAIGN: "ADD_NEGATIVE", ADD_NEGATIVE_ADGROUP: "ADD_NEGATIVE"}[$t] // $t) as $legacy
+          | {
+              id: $id, action: $legacy, manifestType: $t, manifestId: $a.id,
+              keyword: (if $t == "SET_CAMPAIGN_DAILY_BUDGET" then "-" else ($a.targets.keyword // "") end),
+              matchType: ($a.targets.match_type // "N/A"),
+              scope: (if $t == "ADD_NEGATIVE_CAMPAIGN" or $t == "SET_CAMPAIGN_DAILY_BUDGET" then "CAMPAIGN" else "AD_GROUP" end),
+              campaignName: $a.targets.campaign, campaignId: $a.resolved.campaign_id,
+              adgroupName: $a.targets.adgroup, adgroupId: ($a.resolved.adgroup_id // null),
+              accountId: $cid, appliedAt: $at, appliedBy: $by, draftSource: $draft, planId: $plan,
+              reversalAction: ({ADD_NEGATIVE_CAMPAIGN: "REMOVE_NEGATIVE_CAMPAIGN", ADD_NEGATIVE_ADGROUP: "REMOVE_NEGATIVE_ADGROUP",
+                                PAUSE_KEYWORD: "ENABLE_KEYWORD", PAUSE_ADGROUP: "ENABLE_ADGROUP",
+                                SET_CAMPAIGN_DAILY_BUDGET: "RESTORE_CAMPAIGN_DAILY_BUDGET"}[$t]),
+              resourceName: (if ($r.resource_name // "") != "" then $r.resource_name else ($a.state_ref.resource_name // "") end),
+              reversalResourceName: (if ($t | startswith("ADD_NEGATIVE")) then $r.resource_name else ($a.state_ref.resource_name // "") end),
+              budgetResourceName: ($a.resolved.budget_resource_name // null),
+              beforeMicros: ($a.pre_state.amount_micros // null), afterMicros: ($a.post_state.amount_micros // null),
+              beforeState: $a.pre_state, afterState: $a.post_state,
+              stateRef: (if ($t | startswith("ADD_NEGATIVE")) then $r.verify_ref else $a.state_ref end),
+              verified: ($r.status == "applied"),
+              status: "active", undoneAt: null, undoPlanId: null
+            }')
+        registry_add_record "$record" || echo "ERROR: could not write reversal record ${rev}" >&2
+        revs="${revs:+$revs, }$rev"
+        ;;
+      already_exists) ok=$((ok + 1)) ;;
+    esac
+    local note
+    note=$(printf '%s' "$result" | jq -r '
+      if .status == "applied" then "applied + verified"
+      elif .status == "applied_unverified" then "applied, NOT verified: \(.error)"
+      elif .status == "drifted" then "drifted, skipped (expected \(.expected_state | tojson), live \(.live_state | tojson))"
+      elif .status == "already_exists" then "already exists"
+      else "failed: \(.error)" end')
+    audit_log_row "$idx" "$type" "$target" "$detail" "$note" "$rev"
+    echo "  [${idx}] ${type} ${detail}: ${note}${rev:+ }$( [ "$rev" != "-" ] && echo "($rev)")"
+    results=$(printf '%s' "$results" | jq -c --arg id "$(printf '%s' "$action" | jq -r .id)" --argjson r "$result" --arg rev "$rev" \
+      '. + [$r + {id: $id, reversal_id: $rev}]')
+    i=$((i + 1))
+  done
+
+  local drifted failed unverified
+  unverified=$(printf '%s' "$results" | jq '[.[] | select(.status == "applied_unverified")] | length')
+  drifted=$(printf '%s' "$results" | jq '[.[] | select(.status == "drifted")] | length')
+  failed=$(printf '%s' "$results" | jq '[.[] | select(.status == "failed")] | length')
+  audit_session_end "- **Attempted:** ${attempted}
+- **Applied + verified:** ${ok}
+- **Applied, unverified:** ${unverified}
+- **Drifted (skipped):** ${drifted}
+- **Failed:** ${failed}
+- **Reversal IDs:** ${revs:-none}"
+
+  plan_update_file "$file" --arg at "$(gads_now_iso)" --argjson r "$results" '.committed_at = $at | .results = $r'
+  if [ "$applied" -gt 0 ]; then
+    _mark_draft_applied "$draft" "$plan_id" "$revs"
+  fi
+
+  echo ""
+  echo "Audit:    ${_SESSION_FILE}"
+  echo "Registry: ${REGISTRY_FILE}"
+  if [ -n "$revs" ]; then
+    echo "Undo:     gads-undo.sh plan --plan ${plan_id}   (then commit with its confirm code)"
+  fi
+  if [ "$ok" -eq "$attempted" ]; then
+    echo "Result: all ${attempted} action(s) applied and verified."
+    exit 0
+  elif [ "$applied" -gt 0 ]; then
+    echo "Result: PARTIAL — ${ok}/${attempted} applied and verified. See the session log."
+    exit 4
+  else
+    echo "Result: nothing applied (${drifted} drifted, ${failed} failed)."
+    exit 1
+  fi
+}
+
+# ═════════════════════════════════════════════════════════════════════════
+# Deprecated interactive mode: plan, then prompt on /dev/tty (never stdin)
+# ═════════════════════════════════════════════════════════════════════════
+cmd_legacy() {
+  if ! gads_have_tty; then
+    gads_die 2 "No interactive terminal: refusing to prompt for confirmation (stdin is never read).
+  Use the two-step flow instead:
+    $(basename "$0") plan <draft>
+    $(basename "$0") commit <plan-id> --confirm <code>"
+  fi
+  echo "NOTE: '$(basename "$0") <draft>' is deprecated; it runs 'plan' and then asks on this terminal."
+  local idfile newest
+  idfile=$(mktemp "${TMPDIR:-/tmp}/gads-planid.XXXXXX")
+  ( _GADS_PLAN_ID_OUT="$idfile" cmd_plan ) || { rm -f "$idfile"; exit 1; }
+  newest=""
+  if [ -s "$idfile" ]; then newest=$(plan_file_for "$(cat "$idfile")"); fi
+  rm -f "$idfile"
+  [ -n "$newest" ] || exit 0
+  local code budgets answer
+  code=$(jq -r '.confirm_code' "$newest")
+  budgets=$(jq '[.actions[] | select(.status == "valid" and .type == "SET_CAMPAIGN_DAILY_BUDGET")] | length' "$newest")
+  answer=$(gads_read_tty "Type the confirm code to apply (anything else cancels): ")
+  if [ "$answer" != "$code" ]; then
+    echo "Cancelled. No changes made."
+    exit 1
+  fi
+  if [ "$budgets" -gt 0 ]; then
+    answer=$(gads_read_tty "This changes budgets. Type 'confirm budgets' to proceed: ")
+    [ "$answer" = "confirm budgets" ] || { echo "Cancelled. No changes made."; exit 1; }
+    CONFIRM_BUDGETS=true
+  fi
+  TARGET=$(jq -r '.plan_id' "$newest")
+  CONFIRM_CODE="$code"
+  cmd_commit
+}
+
+case "$CMD" in
+  plan) cmd_plan ;;
+  commit) cmd_commit ;;
+  convert) convert_legacy_draft "$(resolve_draft_path "$TARGET")" ;;
+  review) exec "$SCRIPT_DIR/gads-review.sh" "$TARGET" ;;
+  parse) parse_draft "$(resolve_draft_path "$TARGET")" | jq . ;;
+  legacy) cmd_legacy ;;
+esac

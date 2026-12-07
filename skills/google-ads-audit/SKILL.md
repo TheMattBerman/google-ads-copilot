@@ -2,28 +2,31 @@
 name: google-ads-audit
 description: >
   Full Google Ads review that synthesizes tracking, search terms, intent mapping, negatives,
-  structure, RSAs, budget decisions, and PMax context into a single operator read.
-  Pulls live data via MCP or works with manual exports. Produces a prioritized batch of
-  action drafts.
+  structure, RSAs, budget decisions, and PMax context into a single operator read. Uses live
+  data (google-ads-mcp) or works with manual exports. Produces a prioritized batch of action
+  drafts. Use when the user asks for a full account audit, health check, or "what's wrong
+  with this account".
 ---
 
 # Google Ads Audit
+
+> **Kit files.** `<kit>` is the `google-ads` skill directory: `~/.claude/skills/google-ads` (Claude Code), `~/.codex/skills/google-ads` (Codex), or the repo root in a git checkout. Find it with `<kit>/scripts/gads-home.sh` if unsure. **Workspace** (`workspace/ads/`) is always relative to the user's current project directory, never inside `<kit>`.
 
 This is the broad review.
 Not just a checklist.
 A synthesis of what the account is learning, where it is leaking, and what should change.
 
 Read first:
-- `google-ads/references/operator-thesis.md`
-- `google-ads/references/intent-map.md`
-- `google-ads/references/query-patterns.md`
-- `google-ads/references/negatives-playbook.md`
-- `google-ads/references/tracking-playbook.md`
-- `google-ads/references/structure-playbook.md`
-- `google-ads/references/rsa-playbook.md`
-- `google-ads/references/budget-playbook.md`
-- `google-ads/references/benchmarks.md`
-- `google-ads/references/deliverable-templates.md`
+- `<kit>/references/operator-thesis.md`
+- `<kit>/references/intent-map.md`
+- `<kit>/references/query-patterns.md`
+- `<kit>/references/negatives-playbook.md`
+- `<kit>/references/tracking-playbook.md`
+- `<kit>/references/structure-playbook.md`
+- `<kit>/references/rsa-playbook.md`
+- `<kit>/references/budget-playbook.md`
+- `<kit>/references/benchmarks.md`
+- `<kit>/references/deliverable-templates.md`
 
 Read workspace if available:
 - All `workspace/ads/` files except `assets.md` (unless creative output is needed)
@@ -103,7 +106,7 @@ ORDER BY metrics.cost_micros DESC
 LIMIT 500
 ```
 
-**Retrieval ladder** — if the search-term query returns no rows, follow the shared retrieval ladder in `data/search-term-retrieval.md`. Report the resulting `retrieval_mode` in the audit header. Mark search-term sections as "PMax visibility-limited" when operating in `pmax-fallback` mode. In `limited` mode, note the gap and request a UI export.
+**Retrieval ladder** — if the search-term query returns no rows, follow the shared retrieval ladder in `<kit>/data/search-term-retrieval.md`. Report the resulting `retrieval_mode` in the audit header. Mark search-term sections as "PMax visibility-limited" when operating in `pmax-fallback` mode. In `limited` mode, note the gap and request a UI export.
 
 **5. Ad group structure:**
 ```sql
@@ -170,7 +173,7 @@ WHERE segments.date DURING LAST_30_DAYS
 ORDER BY metrics.impressions DESC
 ```
 
-See `data/gaql-recipes.md` for additional/variant queries.
+See `<kit>/data/gaql-recipes.md` for additional/variant queries.
 
 ### Date Range Fallback
 
@@ -229,7 +232,7 @@ Make support/protect/reduce/hold decisions.
 **Gate budget scaling behind tracking confidence.**
 
 ### 8. Are landing pages converting (or do they look like they should be)?
-When conversion rates look suspiciously low, run a quick Fork A check (tracking) before blaming the landing page. If clicks are high but conversions are near-zero, the tag may not be firing — not the page's fault. For full landing page → conversion path diagnosis, delegate to `/google-ads landing-review`. See `skills/google-ads-landing-review/SKILL.md` and `google-ads/references/landing-page-playbook.md`.
+When conversion rates look suspiciously low, run a quick Fork A check (tracking) before blaming the landing page. If clicks are high but conversions are near-zero, the tag may not be firing — not the page's fault. For full landing page → conversion path diagnosis, delegate to `/google-ads landing-review`. See `skills/google-ads-landing-review/SKILL.md` and `<kit>/references/landing-page-playbook.md`.
 
 ### 9. Is PMax helping or contaminating signal?
 Be explicit about inference vs. direct evidence.
@@ -247,12 +250,14 @@ The audit produces **multiple drafts** organized by priority. Not everything nee
 4. **Refinement** — RSA refreshes, minor optimizations
 
 For each tier with actionable findings, create a draft:
-- Tracking fixes → `drafts/templates/tracking-draft.md` → `workspace/ads/drafts/YYYY-MM-DD-[account-slug]-tracking-fix.md`
-- Negatives → `drafts/templates/negative-draft.md` → `workspace/ads/drafts/YYYY-MM-DD-[account-slug]-negatives.md`
-- Structure → `drafts/templates/structure-draft.md` → `workspace/ads/drafts/YYYY-MM-DD-[account-slug]-structure.md`
-- Budget → `drafts/templates/budget-draft.md` → `workspace/ads/drafts/YYYY-MM-DD-[account-slug]-budget-realloc.md`
-- RSAs → `drafts/templates/rsa-draft.md` → `workspace/ads/drafts/YYYY-MM-DD-[account-slug]-rsa-refresh.md`
-- Landing page → `drafts/templates/landing-review-draft.md` → `workspace/ads/drafts/YYYY-MM-DD-[account-slug]-landing-review.md`
+- Tracking fixes → `<kit>/drafts/templates/tracking-draft.md` → `workspace/ads/drafts/YYYY-MM-DD-[account-slug]-tracking-fix.md`
+- Negatives → `<kit>/drafts/templates/negative-draft.md` → `workspace/ads/drafts/YYYY-MM-DD-[account-slug]-negatives.md`
+- Structure → `<kit>/drafts/templates/structure-draft.md` → `workspace/ads/drafts/YYYY-MM-DD-[account-slug]-structure.md`
+- Budget → `<kit>/drafts/templates/budget-draft.md` → `workspace/ads/drafts/YYYY-MM-DD-[account-slug]-budget-realloc.md`
+- RSAs → `<kit>/drafts/templates/rsa-draft.md` → `workspace/ads/drafts/YYYY-MM-DD-[account-slug]-rsa-refresh.md`
+- Landing page → `<kit>/drafts/templates/landing-review-draft.md` → `workspace/ads/drafts/YYYY-MM-DD-[account-slug]-landing-review.md`
+
+**Apply Manifest (required for apply-eligible drafts).** Negative, pause, and budget drafts must end with the template's `## Apply Manifest` JSON block (schema `0.3`): the real customer ID, one action per change, and campaign / ad group names, keyword text, and match types exactly as they appear in the account. Leave `approved_by` / `approved_at` as placeholders — only the human approves. `gads-apply.sh plan` reads only the manifest, so keep it consistent with the prose. Schema: `<kit>/drafts/ACTION-MANIFEST.md`.
 
 **Cross-reference dependencies between drafts.** E.g., "Apply tracking fix before budget scaling."
 
