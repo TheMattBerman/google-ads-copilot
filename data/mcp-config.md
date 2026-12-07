@@ -20,7 +20,7 @@ The helper scripts in `<kit>/scripts/` (`gads-doctor.sh`, `list-customers.sh`, `
 | `metadata_get_resource_metadata` | Describe a resource's selectable/filterable fields |
 | `assets_*`, `labels_*` | Write tools — **disabled** by this kit's tools config |
 
-Hosts may show these with a server prefix (e.g. `mcp__google-ads-mcp__search_search`). Match on the suffix. If only bare `search` / `list_accessible_customers` exist, you're on an old server; update to 0.0.6.
+Hosts may show these with a server prefix (e.g. `mcp__google-ads-mcp__search_search`). Match on the suffix. If only the old unprefixed tools (a plain `search`, and the customer-listing tool without its `customers_` prefix) exist, you're on an old server; update to 0.0.6.
 
 Use `metadata_get_resource_metadata` before querying an unfamiliar resource instead of guessing fields.
 
@@ -121,7 +121,7 @@ codex mcp add google-ads-mcp \
 | "No credentials found" | Check the `GOOGLE_APPLICATION_CREDENTIALS` path |
 | "Customer not accessible" | The signed-in user needs access to that account |
 | "Manager account required" | Set `GOOGLE_ADS_LOGIN_CUSTOMER_ID` |
-| Only `search` / `list_accessible_customers` tools | Old server — re-register with `google-ads-mcp==0.0.6` |
+| Only old unprefixed tools (plain `search`, no `customers_` prefix) | Old server — re-register with `google-ads-mcp==0.0.6` |
 | `pipx` not found | Install pipx (step 3) |
 
 ## Security notes

@@ -1,9 +1,10 @@
 ---
 name: google-ads-plan
 description: >
-  Plan or rebuild a Google Ads account using business goals, offer structure, intent strategy,
-  and traffic segmentation logic. Pulls live data via MCP (for rebuilds) or works from scratch
-  (for new accounts).
+  Plan or rebuild a Google Ads account using business goals, offer structure, intent
+  strategy, and traffic segmentation logic. Uses live data (google-ads-mcp) (for rebuilds)
+  or works from scratch (for new accounts). Use when the user is launching a new account or
+  rebuilding an existing one.
 ---
 
 # Google Ads Plan

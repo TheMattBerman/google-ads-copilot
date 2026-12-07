@@ -1,10 +1,10 @@
 ---
 name: google-ads-connect
 description: >
-  Connected-mode onboarding, health check, and customer selection for Google Ads Copilot.
-  Verifies MCP server availability, discovers accessible accounts, helps the operator select
-  the right customer ID, and writes the selection to workspace memory. Run this before any
-  other skill when using connected mode for the first time — or whenever switching accounts.
+  Connect Google Ads Copilot to a live account: health check (gads-doctor), MCP server
+  check, discovery of accessible accounts, and customer selection written to workspace
+  memory. Use the first time the user connects live data, when switching accounts, or
+  when queries or credentials seem broken.
 argument-hint: setup | healthcheck | select [customer_id]
 ---
 
@@ -46,7 +46,9 @@ Switch to a different account. Updates workspace memory.
 
 ## Step 1: Verify MCP Server
 
-**Test:** Call `list_accessible_customers` via the google-ads-mcp MCP server.
+**Test:** Call `customers_list_accessible_customers` on the google-ads-mcp MCP server (hosts may show it with a prefix such as `mcp__google-ads-mcp__customers_list_accessible_customers`; match on the suffix). If only old unprefixed tools exist, the server predates 0.0.6 — have the user re-register it (see `<kit>/data/mcp-config.md`).
+
+Independently of MCP, `<kit>/scripts/gads-doctor.sh --customer <CID>` checks credentials, token refresh, account access, and the API version over REST. It is read-only; suggest it whenever something fails.
 
 **If it succeeds:**
 ```
@@ -60,7 +62,7 @@ Switch to a different account. Updates workspace memory.
 |---------|-------------|-----|
 | MCP tool not found | Server not configured in MCP host | Add config — see `<kit>/data/mcp-config.md` |
 | "No credentials found" | `GOOGLE_APPLICATION_CREDENTIALS` missing or wrong path | Check the env var points to a valid JSON file |
-| "Developer token not approved" | Token missing or pending | Check `GOOGLE_ADS_DEVELOPER_TOKEN` env var |
+| `CLOUD_PROJECT_NOT_APPROVED_FOR_PRODUCTION` | The OAuth client's Cloud project lacks API access | Apply for Explorer Access on the Google Ads API Overview page in Cloud Console (APIs & Services > Google Ads API) for the project that owns the OAuth client |
 | "Project not found" | Wrong project ID | **Use `GOOGLE_CLOUD_PROJECT`** (not `GOOGLE_PROJECT_ID`) |
 | Connection timeout | pipx or network issue | Verify `pipx` is installed, internet is up |
 | "Manager account required" | MCC access needed | Add `GOOGLE_ADS_LOGIN_CUSTOMER_ID` |
@@ -71,7 +73,7 @@ Switch to a different account. Updates workspace memory.
 |----------|----------|---------|
 | `GOOGLE_APPLICATION_CREDENTIALS` | Yes | Path to OAuth/ADC credentials JSON |
 | `GOOGLE_CLOUD_PROJECT` | Yes | Google Cloud project ID (⚠️ NOT `GOOGLE_PROJECT_ID`) |
-| `GOOGLE_ADS_DEVELOPER_TOKEN` | Yes | Google Ads API developer token |
+| `GOOGLE_ADS_DEVELOPER_TOKEN` | No | Optional — sunset by Google in Sept 2026; leave unset |
 | `GOOGLE_ADS_LOGIN_CUSTOMER_ID` | If MCC | Manager account customer ID (no dashes) |
 
 ⚠️ **Common gotcha:** The MCP server uses `GOOGLE_CLOUD_PROJECT`, not `GOOGLE_PROJECT_ID`. Earlier docs may reference the wrong name. `GOOGLE_CLOUD_PROJECT` is correct.
@@ -80,7 +82,7 @@ Switch to a different account. Updates workspace memory.
 
 ## Step 2: Customer Discovery
 
-Call `list_accessible_customers`. This returns customer IDs and descriptive names.
+Call `customers_list_accessible_customers`. This returns customer IDs and descriptive names.
 
 **Present as a selection table:**
 
@@ -223,7 +225,7 @@ Update `workspace/ads/account.md` with the fingerprint:
 
 Run a quick data flow validation:
 
-1. ✅ MCP server responds to `list_accessible_customers`
+1. ✅ MCP server responds to `customers_list_accessible_customers`
 2. ✅ Selected customer ID is accessible
 3. ✅ Account metadata query returns data
 4. ✅ Campaign query returns results

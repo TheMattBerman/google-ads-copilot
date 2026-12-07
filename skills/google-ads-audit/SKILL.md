@@ -2,9 +2,10 @@
 name: google-ads-audit
 description: >
   Full Google Ads review that synthesizes tracking, search terms, intent mapping, negatives,
-  structure, RSAs, budget decisions, and PMax context into a single operator read.
-  Pulls live data via MCP or works with manual exports. Produces a prioritized batch of
-  action drafts.
+  structure, RSAs, budget decisions, and PMax context into a single operator read. Uses live
+  data (google-ads-mcp) or works with manual exports. Produces a prioritized batch of action
+  drafts. Use when the user asks for a full account audit, health check, or "what's wrong
+  with this account".
 ---
 
 # Google Ads Audit
@@ -255,6 +256,8 @@ For each tier with actionable findings, create a draft:
 - Budget → `<kit>/drafts/templates/budget-draft.md` → `workspace/ads/drafts/YYYY-MM-DD-[account-slug]-budget-realloc.md`
 - RSAs → `<kit>/drafts/templates/rsa-draft.md` → `workspace/ads/drafts/YYYY-MM-DD-[account-slug]-rsa-refresh.md`
 - Landing page → `<kit>/drafts/templates/landing-review-draft.md` → `workspace/ads/drafts/YYYY-MM-DD-[account-slug]-landing-review.md`
+
+**Apply Manifest (required for apply-eligible drafts).** Negative, pause, and budget drafts must end with the template's `## Apply Manifest` JSON block (schema `0.3`): the real customer ID, one action per change, and campaign / ad group names, keyword text, and match types exactly as they appear in the account. Leave `approved_by` / `approved_at` as placeholders — only the human approves. `gads-apply.sh plan` reads only the manifest, so keep it consistent with the prose. Schema: `<kit>/drafts/ACTION-MANIFEST.md`.
 
 **Cross-reference dependencies between drafts.** E.g., "Apply tracking fix before budget scaling."
 

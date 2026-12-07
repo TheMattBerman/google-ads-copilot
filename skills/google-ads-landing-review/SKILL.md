@@ -1,12 +1,12 @@
 ---
 name: google-ads-landing-review
 description: >
-  Diagnose landing page → conversion path problems for Google Ads traffic.
-  Separates tracking failures from UX/path failures — the two most commonly
-  confused sources of "low conversion rate." Pulls ad and campaign data via MCP,
-  then reviews landing pages via browser or URL fetch to assess message match,
-  load issues, form friction, and conversion path completeness. Produces a
-  landing-review draft when problems are found.
+  Diagnose landing page → conversion path problems for Google Ads traffic. Separates
+  tracking failures from UX/path failures — the two most commonly confused sources of "low
+  conversion rate." Uses ad and campaign data (google-ads-mcp), then reviews landing pages
+  via browser or URL fetch to assess message match, load issues, form friction, and
+  conversion path completeness. Produces a landing-review draft when problems are found. Use
+  when conversion rate is low or the user asks about landing pages for ads traffic.
 argument-hint: "[campaign name or URL]"
 ---
 

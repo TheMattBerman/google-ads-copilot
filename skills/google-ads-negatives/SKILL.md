@@ -2,8 +2,9 @@
 name: google-ads-negatives
 description: >
   Recommend negative keywords for Google Ads with the right match type, scope, and caution.
-  Pulls live data via MCP or works with manual exports. Always produces a negative keyword
-  draft for human review.
+  Uses live data (google-ads-mcp) or works with manual exports. Always produces a negative
+  keyword draft for human review. Use when the user asks for negative keywords or wants to
+  cut wasted search spend.
 ---
 
 # Google Ads Negatives
@@ -160,6 +161,8 @@ Create using `<kit>/drafts/templates/negative-draft.md`:
 - Group negatives by theme (e.g., "Job-seeker exclusions," "Informational queries," "Competitor brand terms")
 - Update `workspace/ads/drafts/_index.md`
 - Announce: "Draft created: `workspace/ads/drafts/YYYY-MM-DD-[account-slug]-negatives.md` — N negatives for [scope description]"
+
+**Apply Manifest (required for apply-eligible drafts).** Negative, pause, and budget drafts must end with the template's `## Apply Manifest` JSON block (schema `0.3`): the real customer ID, one action per change, and campaign / ad group names, keyword text, and match types exactly as they appear in the account. Leave `approved_by` / `approved_at` as placeholders — only the human approves. `gads-apply.sh plan` reads only the manifest, so keep it consistent with the prose. Schema: `<kit>/drafts/ACTION-MANIFEST.md`.
 
 ### Negatives to REMOVE
 The draft template now includes three sections: Add, Remove, and Narrow/Move.

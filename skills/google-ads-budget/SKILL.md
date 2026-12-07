@@ -1,9 +1,10 @@
 ---
 name: google-ads-budget
 description: >
-  Review Google Ads budget allocation and scaling decisions based on signal quality,
-  intent clarity, tracking confidence, and structural health. Pulls live data via MCP
-  or works with manual exports. Produces budget reallocation drafts.
+  Review Google Ads budget allocation and scaling decisions based on signal quality, intent
+  clarity, tracking confidence, and structural health. Uses live data (google-ads-mcp) or
+  works with manual exports. Produces budget reallocation drafts. Use when the user asks
+  whether to raise, cut, or shift Google Ads budgets.
 ---
 
 # Google Ads Budget
@@ -123,6 +124,8 @@ Create using `<kit>/drafts/templates/budget-draft.md`:
 - Show net budget change (budget-neutral reallocation vs. total spend change)
 - Note tracking confidence gate
 - Update `workspace/ads/drafts/_index.md`
+
+**Apply Manifest (required for apply-eligible drafts).** Negative, pause, and budget drafts must end with the template's `## Apply Manifest` JSON block (schema `0.3`): the real customer ID, one action per change, and campaign / ad group names, keyword text, and match types exactly as they appear in the account. Leave `approved_by` / `approved_at` as placeholders — only the human approves. `gads-apply.sh plan` reads only the manifest, so keep it consistent with the prose. Schema: `<kit>/drafts/ACTION-MANIFEST.md`.
 
 ### Blocking conditions
 Do **not** produce a budget draft if:

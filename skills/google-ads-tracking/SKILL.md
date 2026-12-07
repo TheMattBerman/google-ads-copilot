@@ -1,9 +1,10 @@
 ---
 name: google-ads-tracking
 description: >
-  Diagnose whether a Google Ads account's conversion tracking is trustworthy enough to optimize.
-  Pulls live data via MCP or works with manual exports. Produces tracking fix drafts when
-  problems are found.
+  Diagnose whether a Google Ads account's conversion tracking is trustworthy enough to
+  optimize. Uses live data (google-ads-mcp) or works with manual exports. Produces tracking
+  fix drafts when problems are found. Use when conversions look wrong or before trusting
+  performance data for decisions.
 ---
 
 # Google Ads Tracking

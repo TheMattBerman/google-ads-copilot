@@ -17,7 +17,7 @@ Not a dashboard replacement. Not a bid optimizer. A strategist with memory.
 │  │              │  │              │  │              │      │
 │  │ Live account │  │ Proposed     │  │ Controlled   │      │
 │  │ data via MCP │  │ actions in   │  │ write-back   │      │
-│  │ (read-only)  │  │ staging docs │  │ (future)     │      │
+│  │ (read-only)  │  │ staging docs │  │ plan→commit  │      │
 │  └──────────────┘  └──────────────┘  └──────────────┘      │
 │         ↕                  ↕                ↕               │
 │  ┌──────────────────────────────────────────────────┐      │
@@ -32,15 +32,16 @@ Not a dashboard replacement. Not a bid optimizer. A strategist with memory.
 ## Layer 1: READ (Live Today)
 
 ### What it is
-The read layer pulls live account data using the **official `googleads/google-ads-mcp` MCP server** — Google's own read-only MCP implementation.
+The read layer pulls live account data using the **official `googleads/google-ads-mcp` MCP server** (pinned to `google-ads-mcp==0.0.6`). Since 0.0.6 the server can also write; this kit ships `data/google-ads-mcp.tools_config.yaml`, which enables only the `customers`, `search`, and `metadata` namespaces. All writes go through the audited apply layer instead. The kit's own scripts (`scripts/gads-doctor.sh`, `scripts/search-terms-retrieval.sh`, …) call the Google Ads REST API directly through `scripts/lib/http.sh`.
 
 ### What it provides
 | Tool | Purpose |
 |------|---------|
-| `search` | Execute GAQL queries — campaigns, ad groups, search terms, conversions, budgets, assets, anything queryable |
-| `list_accessible_customers` | Discover which accounts/customer IDs the authenticated user can access |
+| `search_search` | Execute GAQL queries — campaigns, ad groups, search terms, conversions, budgets, assets, anything queryable |
+| `customers_list_accessible_customers` | Discover which accounts/customer IDs the authenticated user can access |
+| `metadata_get_resource_metadata` | Look up a resource's fields before querying it |
 
-The `search` tool accepts any valid [GAQL query](https://developers.google.com/google-ads/api/docs/query/overview), which means the copilot can pull:
+Hosts may show these with a server prefix (e.g. `mcp__google-ads-mcp__search_search`). The `search_search` tool accepts any valid [GAQL query](https://developers.google.com/google-ads/api/docs/query/overview), which means the copilot can pull:
 - Campaign and ad group performance
 - Search terms reports (the core of intent analysis)
 - Conversion action configuration
@@ -53,7 +54,7 @@ The `search` tool accepts any valid [GAQL query](https://developers.google.com/g
 ### Connected Mode vs Export Mode
 
 **Connected Mode** (recommended)
-- MCP server is configured with OAuth credentials + developer token
+- MCP server is configured with OAuth credentials (the developer token is optional — sunset by Google)
 - Skills pull live data directly via GAQL queries
 - Search terms, conversions, performance — all live
 - Intent Map updates from real-time query data
@@ -69,39 +70,19 @@ Both modes use the same analytical engine. Connected mode just feeds it live dat
 
 ### How it connects
 
-The `google-ads-mcp` server runs locally via `pipx`:
-
-```json
-{
-  "mcpServers": {
-    "google-ads-mcp": {
-      "command": "pipx",
-      "args": [
-        "run", "--spec",
-        "git+https://github.com/googleads/google-ads-mcp.git",
-        "google-ads-mcp"
-      ],
-      "env": {
-        "GOOGLE_APPLICATION_CREDENTIALS": "/path/to/credentials.json",
-        "GOOGLE_CLOUD_PROJECT": "YOUR_PROJECT_ID",
-        "GOOGLE_ADS_DEVELOPER_TOKEN": "YOUR_DEVELOPER_TOKEN"
-      }
-    }
-  }
-}
-```
+The `google-ads-mcp` server runs locally via `pipx`, pinned to `google-ads-mcp==0.0.6` with the kit's read-only tools config. Exact `claude mcp add` / `codex mcp add` commands and the JSON fallback are in [`data/mcp-config.md`](data/mcp-config.md).
 
 Requirements:
-- Google Ads developer token (basic access is fine for read-only)
-- OAuth 2.0 credentials (desktop or service account)
+- OAuth 2.0 credentials (`authorized_user` JSON; service-account ADC works for the MCP read layer only)
+- A Google Cloud project with the Google Ads API enabled (`GOOGLE_CLOUD_PROJECT`)
 - `pipx` installed
-- Google Ads API enabled in Google Cloud project
+- No developer token (optional; sunset by Google)
 
 ### Why read-only is strategically strong
 
 1. **Zero risk to live campaigns.** No accidental bid changes, no paused campaigns, no broken tracking. The copilot reads. That's it.
 
-2. **Faster to deploy.** Basic developer token access is sufficient. No need for standard access approval, no write-permission reviews, no billing setup for mutate calls.
+2. **Faster to deploy.** Read access is enough to start. No write-permission reviews, no billing setup for mutate calls.
 
 3. **Trust is earned.** The agent proves its analytical value before it touches anything. You (or a client) see the quality of recommendations before granting write access. This is how you build trust with real money on the line.
 
@@ -190,34 +171,27 @@ High / Medium / Low — with reasoning.
 ### Why drafts matter
 
 - **Audit trail.** Every change recommendation is dated, evidenced, and trackable.
-- **Review before action.** The human (or a future approval workflow) signs off before anything moves.
+- **Review before action.** The human signs off (`approved_by` / `approved_at` in the manifest) before anything moves.
 - **Batch operations.** Accumulate a week's worth of recommendations, review them together, apply the best ones.
 - **Learning feedback.** After applying a draft, the agent can check whether the change actually helped — feeding back into the workspace memory.
 
 ---
 
-## Layer 3: APPLY (Live — v1)
+## Layer 3: APPLY (Live)
 
 ### What it is
-The apply layer executes approved draft actions against the Google Ads API using controlled, audited write operations. v1 scope is deliberately narrow: negative keywords and pauses only. The safest mutations first, with full audit trail and instant undo.
+The apply layer executes approved draft actions against the Google Ads REST API (pinned version in `data/api-versions.json`, `v26` as of 2026-12-07) with controlled, audited writes. Scope: campaign and ad-group negatives, keyword and ad-group pauses, and bounded campaign daily budget changes. Full contract: [`APPLY-LAYER.md`](APPLY-LAYER.md).
 
 ### Safety model
 
 ```
-Draft (proposed) → Human Review → Approved → Apply Queue → Confirmation → Applied
-                       ↓
-                   Rejected (with reason → feeds back into learnings)
+Draft (proposed) → Human approves (approved_by/approved_at) → plan (validateOnly, confirm code)
+      → human confirms the code → commit (re-check live state, mutate, verify, log) → undo (plan → commit)
 ```
 
-**Hard rules for apply layer:**
-1. **No action without explicit approval.** Every write goes through the draft → approve → apply pipeline.
-2. **Dry-run first.** Before any mutate call, show exactly what will change and what it looked like before.
-3. **Reversibility check.** Every action must document how to undo it. Some actions (like pausing a campaign) are trivially reversible. Others (like restructuring) are not.
-4. **Rate limiting.** Maximum N changes per day per account, configurable. No "apply all 47 recommendations at once."
-5. **Change log.** Every applied action is logged to `workspace/ads/change-log.md` with timestamp, what changed, why, and the draft that proposed it.
-6. **Kill switch.** One command to halt all pending applies.
+Six invariants hold everywhere (verbatim in `APPLY-LAYER.md`, `CLAUDE.md`, `AGENTS.md`, and the apply skill): only `commit` changes an account; commits need a fresh plan from an approved draft whose code the human confirmed; live state is re-checked before every mutation; every mutation is validated, verified, and logged; every change has a reversal record; agents never invent a confirmation. `GADS_READ_ONLY=1` is a global kill switch.
 
-### First 5 Write Actions Worth Building
+### Write actions by value-to-risk (1–3 are live; 4–5 are not built)
 
 These are ordered by value-to-risk ratio — the actions where automation saves the most time with the least danger:
 
@@ -266,9 +240,9 @@ These are ordered by value-to-risk ratio — the actions where automation saves 
 ## Product Framing
 
 ### The Pitch
-**"I built an OpenClaw agent that manages Google Ads through intent analysis instead of bid automation."**
+**"An AI Google Ads operator for Claude Code and Codex that manages accounts through search intent, not bid automation."**
 
-It's a skill package — not a SaaS product. Install it into Claude or OpenClaw and your AI gets the strategic framework + persistent workspace memory to manage Google Ads accounts like a senior strategist.
+It's a skill package — not a SaaS product. Install it into Claude Code, Codex, or any agent that reads `SKILL.md` folders and your AI gets the strategic framework + persistent workspace memory to manage Google Ads accounts like a senior strategist.
 
 ### For Agencies
 Connect client accounts (read-only) → instant strategic visibility. Every audit finding becomes a concrete draft. The weekly draft review replaces "what should we do" meetings. The Intent Map builds institutional knowledge that survives team turnover.
@@ -284,102 +258,40 @@ Most Google Ads tools are dashboard replacers, bid optimizers, or rule engines. 
 
 ---
 
-## File Structure (Updated)
+## File Structure
 
 ```
 google-ads-copilot/
-├── README.md                       # Package overview
-├── ARCHITECTURE.md                 # This document
-├── CLAUDE.md                       # Project notes
-├── data/mcp-config.md              # Public MCP/OpenClaw integration notes
-├── CHANGELOG.md
-├── LICENSE
-├── install.sh
-│
-├── google-ads/                     # Orchestrator skill
-│   ├── SKILL.md                    # Router + framework
-│   └── references/                 # Strategic playbooks
-│       ├── operator-thesis.md
-│       ├── intent-map.md
-│       ├── query-patterns.md
-│       ├── negatives-playbook.md
-│       ├── tracking-playbook.md
-│       ├── structure-playbook.md
-│       ├── rsa-playbook.md
-│       ├── budget-playbook.md
-│       ├── benchmarks.md
-│       └── deliverable-templates.md
-│
-├── scripts/                        # Helper scripts
-│   ├── test-mcp.sh                 # MCP connectivity health check
-│   └── list-customers.sh           # Discover accessible accounts
-│
-├── skills/                         # Layer 1+2 analytical skills
-│   ├── google-ads-connect/         # Connected-mode onboarding + account selection
-│   ├── google-ads-daily/
-│   ├── google-ads-search-terms/
-│   ├── google-ads-intent-map/
-│   ├── google-ads-negatives/
-│   ├── google-ads-tracking/
-│   ├── google-ads-structure/
-│   ├── google-ads-rsas/
-│   ├── google-ads-budget/
-│   ├── google-ads-pmax/
-│   ├── google-ads-plan/
-│   └── google-ads-audit/
-│
-├── agents/                         # Specialist sub-agents
-│   ├── audit-intent.md
-│   ├── audit-tracking.md
-│   └── audit-structure.md
-│
-├── data/                           # NEW: Data layer config
-│   ├── mcp-config.md               # MCP setup instructions
-│   ├── gaql-recipes.md             # Common GAQL queries for each skill
-│   └── export-formats.md           # How to format manual exports
-│
-├── drafts/                         # NEW: Draft layer templates
-│   ├── DRAFTS.md                   # How the draft system works
-│   └── templates/
-│       ├── negative-draft.md
-│       ├── structure-draft.md
-│       ├── budget-draft.md
-│       ├── rsa-draft.md
-│       └── tracking-draft.md
-│
-├── workspace-template/             # Template for new accounts
-│   └── ads/
-│       ├── account.md
-│       ├── goals.md
-│       ├── intent-map.md
-│       ├── queries.md
-│       ├── negatives.md
-│       ├── winners.md
-│       ├── tests.md
-│       ├── findings.md
-│       ├── change-log.md
-│       ├── learnings.md
-│       ├── assets.md
-│       └── drafts/                 # NEW: per-account draft queue
-│           ├── _index.md
-│           ├── _summary.md
-│           └── _batch-*.md
-│
-├── examples/
-│   ├── plan-example.md
-│   ├── search-terms-example.md
-│   ├── tracking-diagnosis-example.md
-│   ├── daily-operator-example.md
-│   └── intent-map-example.md
-│
-├── evals/
-│   ├── cases.json
-│   ├── run.py
-│   └── fixtures/
-│
-└── .claude-plugin/
-    └── plugin.json
+├── README.md  ARCHITECTURE.md  APPLY-LAYER.md  OPERATOR-PLAYBOOK.md  DEMO-WORKFLOW.md
+├── CLAUDE.md  AGENTS.md  CHANGELOG.md  VERSION  LICENSE
+├── install.sh  uninstall.sh
+├── google-ads/                     # Orchestrator skill (becomes the installed kit home)
+│   ├── SKILL.md
+│   └── references/                 # Strategic playbooks (+ optional StealAds reference)
+├── references -> google-ads/references   # so <kit> = repo root works in a checkout
+├── skills/google-ads-*/SKILL.md    # 15 sub-skills (connect, daily, search-terms, intent-map,
+│                                   #   negatives, tracking, structure, rsas, budget,
+│                                   #   plan, audit, landing-review, draft-summary, pmax, apply)
+├── agents/                         # Subagents (installed as ~/.claude/agents/google-ads-*.md)
+├── data/                           # MCP config + tools_config.yaml, api-versions.json,
+│                                   #   GAQL recipes, credential templates
+├── drafts/                         # DRAFTS.md, ACTION-MANIFEST.md, templates/
+├── scripts/
+│   ├── lib/                        # env.sh, http.sh (offline guard + mock), gaql.sh
+│   ├── apply-layer/                # gads-apply / gads-undo / review / status / auth / smoke test
+│   ├── gads-doctor.sh  gads-home.sh  check-api-version.sh  build-examples.sh
+│   ├── list-customers.sh  search-terms-retrieval.sh  negative-inventory.sh
+│   └── package/build-release.sh
+├── workspace-template/ads/         # Seed for a project's workspace/ads/
+├── examples/                       # Hand-written analyses + generated apply transcripts
+├── evals/                          # Offline evals (python3 evals/run.py)
+├── tests/                          # Offline test suite (tests/run.sh), fixtures
+└── .github/workflows/              # ci.yml, api-version-watch.yml
 ```
+
+Installed, everything except the sub-skills lands in one kit home
+(`~/.claude/skills/google-ads/` by default); each sub-skill gets its own
+top-level skill directory. The user's `workspace/ads/` stays in their project.
 
 ### What changed from v0.1
 1. **Added `data/`** — MCP configuration docs, GAQL query recipes, export format specs
@@ -417,14 +329,12 @@ google-ads-copilot/
 - [x] Batch summary file for multi-draft audit runs
 - [x] Draft review checklist UX improvements
 
-### Phase 3: Apply Layer (Live — v1)
-- [x] Build write-action implementations (v1: negatives + pauses)
-- [x] Implement approval pipeline (dry-run → confirm → execute → verify)
-- [x] Add dry-run mode
-- [x] Add change log / audit trail automation
-- [x] Add reversal registry and undo commands
-- [ ] v2: Budget changes with safety bounds
-- [ ] v2: Expanded write scope as confidence accumulates
+### Phase 3: Apply Layer (Live)
+- [x] Write actions: negatives, pauses, bounded campaign budgets
+- [x] Two-phase plan → commit with validateOnly, confirm codes, 15-minute expiry, drift checks
+- [x] Audit trail, locked reversal registry, undo with the same plan → commit flow
+- [x] Offline test suite with a mocked HTTP layer; CI on Linux + macOS (bash 3.2)
+- [ ] Expanded write scope (shared negative lists, RSA assets) as confidence accumulates
 
 ---
 
@@ -437,3 +347,5 @@ google-ads-copilot/
 | 2026-03-14 | Draft layer uses markdown files in workspace | Keeps everything in the workspace memory system, human-readable, version-controllable |
 | 2026-03-14 | Apply layer starts with smallest blast radius | Negatives + pauses first. Prove safety model before expanding write scope. |
 | 2026-03-14 | Negative keywords are the first write action | Highest frequency recommendation, lowest risk, most easily reversible |
+| 2026-12-07 | Two-phase plan → commit; manifest + approval required | Agents must not be able to self-confirm; every change is validated, drift-checked, and reversible |
+| 2026-12-07 | Pin `google-ads-mcp==0.0.6` with a read-only tools config | 0.0.6 added write tools; this kit writes only through its audited apply layer |

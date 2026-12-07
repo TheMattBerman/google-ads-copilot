@@ -1,9 +1,11 @@
 ---
 name: google-ads-search-terms
 description: >
-  Analyze a Google Ads search terms report for waste, buyer-intent signals, negative candidates,
-  isolation opportunities, and messaging clues. Pulls live data via MCP or works with manual exports.
-  Produces negative keyword drafts and RSA drafts when findings warrant.
+  Analyze a Google Ads search terms report for waste, buyer-intent signals, negative
+  candidates, isolation opportunities, and messaging clues. Uses live data (google-ads-mcp)
+  or works with manual exports. Produces negative keyword drafts and RSA drafts when
+  findings warrant. Use when the user shares or asks about search terms / search query
+  reports.
 ---
 
 # Google Ads Search Terms Review
@@ -158,6 +160,8 @@ Create a draft using `<kit>/drafts/templates/negative-draft.md`:
 - Write to `workspace/ads/drafts/YYYY-MM-DD-[account-slug]-negatives.md`
 - Include every recommended negative with: keyword, match type, scope, reason, spend wasted, collateral risk
 - Update `workspace/ads/drafts/_index.md`
+
+**Apply Manifest (required for apply-eligible drafts).** Negative, pause, and budget drafts must end with the template's `## Apply Manifest` JSON block (schema `0.3`): the real customer ID, one action per change, and campaign / ad group names, keyword text, and match types exactly as they appear in the account. Leave `approved_by` / `approved_at` as placeholders — only the human approves. `gads-apply.sh plan` reads only the manifest, so keep it consistent with the prose. Schema: `<kit>/drafts/ACTION-MANIFEST.md`.
 
 ### RSA Draft
 **Trigger:** Clear buyer language patterns identified that differ from current ad copy.

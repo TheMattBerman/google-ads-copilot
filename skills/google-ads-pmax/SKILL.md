@@ -1,9 +1,10 @@
 ---
 name: google-ads-pmax
 description: >
-  Analyze Performance Max through the lens of intent contamination, cannibalization,
-  weak control surfaces, and what can still be learned despite PMax opacity.
-  Pulls live data via MCP or works with manual exports.
+  Analyze Performance Max through the lens of intent contamination, cannibalization, weak
+  control surfaces, and what can still be learned despite PMax opacity. Uses live data
+  (google-ads-mcp) or works with manual exports. Use when the user asks about Performance
+  Max campaigns.
 ---
 
 # Google Ads PMax

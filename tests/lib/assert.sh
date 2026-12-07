@@ -163,6 +163,8 @@ code_from() { printf '%s\n' "$1" | sed -n 's/^CONFIRM CODE: *//p' | head -1; }
 run_tests() {
   local name pass=0 failn=0 out rc
   for name in "$@"; do
+    # GADS_TEST_FILTER=<substring> runs only matching tests (local debugging).
+    case "$name" in *"${GADS_TEST_FILTER:-}"*) ;; *) continue ;; esac
     rc=0
     out=$( ( set -u; _T_FAILS=0; "$name"; [ "$_T_FAILS" -eq 0 ] ) 2>&1 ) || rc=$?
     if [ "$rc" -eq 0 ]; then

@@ -77,6 +77,50 @@ Existing negatives that aren't wrong, but are scoped too broadly or placed at th
 
 ---
 
+## Apply Manifest
+
+The manifest is what `gads-apply.sh plan` reads; the prose above is for humans.
+Leave `approved_by` / `approved_at` as placeholders: `plan` refuses the draft
+until a human approves it and fills them in (name + ISO time). Agents never fill
+them unless the user explicitly says they approve this draft.
+
+```json
+{
+  "draft_version": "0.3",
+  "customer_id": "[10-digit CID]",
+  "approved_by": "<name — filled by the approving human>",
+  "approved_at": "<ISO time, e.g. 2026-12-07T12:00:00Z>",
+  "actions": [
+    {
+      "id": "n1",
+      "type": "ADD_NEGATIVE_CAMPAIGN",
+      "risk": "low",
+      "reason": "[short reason <= 240 chars]",
+      "targets": {
+        "campaign_name": "[Campaign Name]",
+        "keyword_text": "[keyword]",
+        "match_type": "PHRASE"
+      }
+    },
+    {
+      "id": "n2",
+      "type": "ADD_NEGATIVE_ADGROUP",
+      "risk": "low",
+      "reason": "[short reason <= 240 chars]",
+      "targets": {
+        "campaign_name": "[Campaign Name]",
+        "adgroup_name": "[Ad Group Name]",
+        "keyword_text": "[keyword]",
+        "match_type": "EXACT"
+      }
+    }
+  ]
+}
+```
+
+- Only Section A (additions) is apply-eligible. Removals and narrows (Sections B/C) stay manual.
+- One action per negative; ids must be unique. `match_type` is `EXACT`, `PHRASE`, or `BROAD`.
+
 ## Dependencies
 - [e.g., "Apply structure changes from 2026-03-14-acme-plumbing-structure.md first" or "None"]
 

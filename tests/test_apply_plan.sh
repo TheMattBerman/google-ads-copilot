@@ -219,9 +219,24 @@ plan_budget_net_increase_cap() { _budget_case net-increase-capped-at-10-pct; }
 plan_budget_neutral_passes() { _budget_case budget-neutral-reallocation-passes; }
 plan_budget_cooldown_override() { _budget_case cooldown-override-is-explicit; }
 
+plan_templates_refused_until_approved() {
+  t_setup apply_basic
+  local tpl d rc
+  for tpl in negative-draft.md pause-draft.md budget-draft.md; do
+    d="$GADS_WORKSPACE/drafts/tpl-$tpl"
+    sed -e 's/\[10-digit CID\]/123-456-7890/' -e 's/"proposed_daily_budget_micros": 0/"proposed_daily_budget_micros": 1000000/' "$REPO_ROOT/drafts/templates/$tpl" > "$d"
+    rc=0; "$APPLY" plan "$d" >"$T/out" 2>&1 || rc=$?
+    assert_exit 2 "$rc"
+    assert_file_contains "$T/out" "not approved"
+  done
+  assert_eq 0 "$(_plans_count)" "no plan written"
+  assert_eq 0 "$(mock_count 'true')" "no API calls"
+}
+
 run_tests plan_requires_approval plan_account_match plan_noop_already_paused plan_noop_existing_negative \
   plan_lookup_error_aborts plan_ambiguous_match plan_validate_only_sent plan_validate_only_rejection_invalid \
   plan_deterministic plan_tracking_placeholder_fails_closed plan_budget_gates_read_workspace plan_cooldown_scoped \
   plan_force_removed plan_requires_workspace \
   plan_budget_tracking_gate plan_budget_pending_tracking_draft plan_budget_max_pct_cap plan_budget_noop_delta \
-  plan_budget_cooldown plan_budget_neutrality plan_budget_net_increase_cap plan_budget_neutral_passes plan_budget_cooldown_override
+  plan_budget_cooldown plan_budget_neutrality plan_budget_net_increase_cap plan_budget_neutral_passes plan_budget_cooldown_override \
+  plan_templates_refused_until_approved

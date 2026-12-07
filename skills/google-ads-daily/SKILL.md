@@ -2,8 +2,9 @@
 name: google-ads-daily
 description: >
   Daily operator review for Google Ads. Surfaces what changed, where waste is showing up,
-  where signal is emerging, what is ready to scale, and what should be left alone.
-  Pulls live data via MCP or works with manual exports.
+  where signal is emerging, what is ready to scale, and what should be left alone. Uses live
+  data (google-ads-mcp) or works with manual exports. Use for a quick daily or "what
+  changed" check on an account.
 ---
 
 # Google Ads Daily Operator
@@ -124,6 +125,8 @@ The daily review **does not usually produce new drafts** — its job is to surfa
 - If it identifies an **urgent waste problem** (e.g., $200+ burned on junk queries overnight), create a quick negative draft using `<kit>/drafts/templates/negative-draft.md`
 - If it identifies a **budget emergency** (e.g., strong campaign exhausting budget by noon), create a budget draft using `<kit>/drafts/templates/budget-draft.md`
 - Always **surface existing pending drafts** from the index — "You have 3 pending drafts awaiting review"
+
+**Apply Manifest (required for apply-eligible drafts).** Negative, pause, and budget drafts must end with the template's `## Apply Manifest` JSON block (schema `0.3`): the real customer ID, one action per change, and campaign / ad group names, keyword text, and match types exactly as they appear in the account. Leave `approved_by` / `approved_at` as placeholders — only the human approves. `gads-apply.sh plan` reads only the manifest, so keep it consistent with the prose. Schema: `<kit>/drafts/ACTION-MANIFEST.md`.
 
 Threshold for daily-triggered drafts: only when the finding is time-sensitive enough that waiting for the next scheduled analysis would waste significant spend.
 

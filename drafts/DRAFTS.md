@@ -183,13 +183,19 @@ The batch packet is not a draft:
 ## Apply Layer
 
 Use `/google-ads apply [draft-file]` to execute approved drafts.
-See `APPLY-LAYER.md` for the full design document.
+See `APPLY-LAYER.md` for the full design document and `drafts/ACTION-MANIFEST.md` for the manifest schema.
 
-**v1 scope (safe actions only):**
+**Apply-eligible drafts** (negatives, pauses, budgets) must end with an `## Apply Manifest` JSON block
+(schema `0.3`). Skills that write these drafts always include it, with `approved_by` / `approved_at`
+left as placeholders. A human approves the draft by filling those two fields (or setting
+`Status: approved`); agents never do it for them.
+
+**Scope:**
 - Add negative keywords (campaign or ad group level)
 - Pause keywords or ad groups
+- Set campaign daily budgets (with guardrails)
 
-**Flow:** Dry run → Confirm → Execute → Verify → Audit trail
+**Flow:** Approve → `plan` (validateOnly, confirm code) → human confirms → `commit` (drift check, mutate, verify) → audit trail
 
 All applied actions are logged in `workspace/ads/audit-trail/` and fully reversible via `/google-ads undo`.
 

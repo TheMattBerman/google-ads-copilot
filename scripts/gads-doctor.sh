@@ -87,7 +87,7 @@ fi
 # API version table / sunset warning (never fails the doctor).
 while IFS= read -r line; do
   case "$line" in
-    OK:*) ok "API ${line#OK: }" ;;
+    OK:*) ok "${line#OK: }" ;;
     *) warn "${line#WARN: }" ;;
   esac
 done <<EOF_VER

@@ -9,10 +9,9 @@ The "aha moment" usually hits at Step 4 — when the Intent Map shows you how ma
 ## Prerequisites
 
 1. **Google Ads account** with at least 30 days of search campaign data
-2. **Developer token** (basic access is fine — [get one here](https://developers.google.com/google-ads/api/docs/get-started/dev-token))
-3. **OAuth credentials** configured per `data/mcp-config.md`
-4. **Package installed:** `./install.sh auto`
-5. **MCP server working:** `./scripts/test-mcp.sh` returns green
+2. **OAuth credentials** configured per `data/mcp-config.md` (`gads-auth.sh --init`). No developer token needed — Google sunset them; API access belongs to your Cloud project.
+3. **Package installed:** `./install.sh` (or `./install.sh --codex`)
+4. **Health check green:** `~/.claude/skills/google-ads/scripts/gads-doctor.sh --customer <CID>`
 
 No API access? Skip to [Export Mode Demo](#export-mode-demo-no-api-needed) — the analysis is the same, you just paste a CSV.
 
@@ -111,20 +110,20 @@ No API access? Skip to [Export Mode Demo](#export-mode-demo-no-api-needed) — t
 /google-ads apply workspace/ads/drafts/<your-negative-draft>.md
 ```
 
+First approve the draft: fill `approved_by` / `approved_at` in its `## Apply Manifest` (agents won't do this for you).
+
 **What happens:**
-1. Draft is parsed into structured actions
-2. Dry run shows exactly what will change
-3. You confirm (or cancel)
-4. Changes are applied one at a time
-5. Each change is verified via GAQL re-query
-6. Full audit trail is written with reversal records
+1. The agent runs `gads-apply.sh plan <draft>`: manifest validated, ids resolved, live pre-state read, every mutation checked with `validateOnly` — nothing changes
+2. You see the dry-run table and a `CONFIRM CODE` (valid 15 minutes)
+3. You reply with the code
+4. The agent runs `gads-apply.sh commit <plan-id> --confirm <code>`: each action's live state is re-checked, then mutated, verified, and logged
+5. Reversal records are written and the draft is marked applied
 
 **What to look for:**
-- Clean dry-run table
-- Explicit confirmation prompt
-- Per-action success/failure reporting
-- Verification step confirms changes took effect
-- Reversal IDs assigned to every action
+- Clean dry-run table with `valid` / `noop` / `invalid` per action
+- The confirm code — and that nothing happens until you give it
+- Per-action applied / drifted / failed reporting with verification
+- Reversal IDs (`rev-YYYYMMDD-xxxxxx`) for every applied action
 
 ### Step 8: Verify and Undo (safety net)
 
@@ -132,14 +131,16 @@ No API access? Skip to [Export Mode Demo](#export-mode-demo-no-api-needed) — t
 # See what was applied
 /google-ads apply log
 
-# Undo a single action if needed
-/google-ads undo rev-001
+# Undo a single action if needed (plan → confirm → commit, like apply)
+/google-ads undo rev-20261207-a1b2c3
 ```
 
 **What to look for:**
-- Full audit trail accessible
-- Single-action undo works cleanly
+- Full audit trail in `workspace/ads/audit-trail/`
+- The undo plan shows live state vs. what the apply left; drifted records are excluded
 - Verification confirms the undo took effect
+
+A generated transcript of this whole cycle is in [examples/negative-apply-undo-example.md](examples/negative-apply-undo-example.md).
 
 ---
 
@@ -149,7 +150,7 @@ If you don't have API access, the analytical engine works identically with paste
 
 ### Step 1: Install
 ```bash
-./install.sh auto
+./install.sh
 ```
 
 ### Step 2: Export Data from Google Ads UI

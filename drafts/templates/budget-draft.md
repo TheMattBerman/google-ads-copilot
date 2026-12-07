@@ -42,10 +42,17 @@ Account: [Customer ID / Name]
 
 ## Apply Manifest
 
+The manifest is what `gads-apply.sh plan` reads; the prose above is for humans.
+Leave `approved_by` / `approved_at` as placeholders: `plan` refuses the draft
+until a human approves it and fills them in (name + ISO time). Agents never fill
+them unless the user explicitly says they approve this draft.
+
 ```json
 {
-  "draft_version": "0.2",
+  "draft_version": "0.3",
   "customer_id": "[10-digit CID]",
+  "approved_by": "<name — filled by the approving human>",
+  "approved_at": "<ISO time, e.g. 2026-12-07T12:00:00Z>",
   "meta": {
     "budget_policy": {
       "allow_net_increase": false,
