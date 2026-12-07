@@ -1,0 +1,73 @@
+{
+ "routes": [
+  {
+   "match": [
+    "\"validateOnly\":true"
+   ],
+   "response": {
+    "http_code": 200,
+    "body": {}
+   }
+  },
+  {
+   "match": [
+    "\"text\":\"jobs\""
+   ],
+   "response": {
+    "http_code": 200,
+    "body": {
+     "results": [
+      {
+       "resourceName": "customers/1234567890/campaignCriteria/111~9101"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "match": [
+    "\"text\":\"how to\""
+   ],
+   "response": {
+    "http_code": 200,
+    "body": {
+     "results": [
+      {
+       "resourceName": "customers/1234567890/campaignCriteria/111~9102"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "match": [
+    "\"text\":\"careers\""
+   ],
+   "response": {
+    "http_code": 200,
+    "body": {
+     "results": [
+      {
+       "resourceName": "customers/1234567890/campaignCriteria/111~9103"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "match": [
+    "\"remove\""
+   ],
+   "response": {
+    "http_code": 200,
+    "body": {
+     "results": [
+      {
+       "resourceName": "removed"
+      }
+     ]
+    }
+   }
+  }
+ ]
+}

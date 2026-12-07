@@ -455,7 +455,9 @@ cmd_plan() {
 
   plan_print_table "$plan"
   echo ""
-  echo "Valid: ${valid}  No-op: ${noop}  Invalid: $(printf '%s' "$plan" | jq '[.actions[] | select(.status == "invalid")] | length')  (server-side validateOnly: passed for every valid action)"
+  local vo_note="server-side validateOnly: passed for every valid action"
+  [ "$valid" -gt 0 ] || vo_note="nothing sent to validateOnly"
+  echo "Valid: ${valid}  No-op: ${noop}  Invalid: $(printf '%s' "$plan" | jq '[.actions[] | select(.status == "invalid")] | length')  (${vo_note})"
   if [ "$budgets" -gt 0 ]; then
     printf '%s' "$plan" | jq -r '[.actions[] | select(.type == "SET_CAMPAIGN_DAILY_BUDGET" and .status == "valid") | .budget] |
       "Budget: current \(map(.current_micros) | add) -> proposed \(map(.proposed_micros) | add) micros (net \(map(.delta_micros) | add))"'
