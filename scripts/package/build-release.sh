@@ -50,9 +50,13 @@ find "$STAGE_DIR" \( -name '__pycache__' -o -name '*.pyc' -o -name '.DS_Store' -
 echo "Running secret/client-data scans on staged content..."
 
 SECRET_RE='GOCSPX-|1//0[0-9A-Za-z_-]{20,}|ya29\.[0-9A-Za-z_-]{20,}'
-if grep -rnE --exclude=build-release.sh "$SECRET_RE" "$STAGE_DIR" >/dev/null 2>&1; then
+# The two scanners hold the pattern itself; skip them, scan everything else.
+SCAN_EXCLUDES="--exclude=build-release.sh --exclude=test_privacy.sh"
+# shellcheck disable=SC2086  # SCAN_EXCLUDES is a fixed list of flags
+if grep -rnE $SCAN_EXCLUDES "$SECRET_RE" "$STAGE_DIR" >/dev/null 2>&1; then
   echo "ERROR: credential-like pattern found in staged files:"
-  grep -rnE --exclude=build-release.sh "$SECRET_RE" "$STAGE_DIR" | head -5
+  # shellcheck disable=SC2086
+  grep -rnE $SCAN_EXCLUDES "$SECRET_RE" "$STAGE_DIR" | head -5
   exit 1
 fi
 

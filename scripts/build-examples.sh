@@ -47,7 +47,7 @@ unset GOOGLE_ADS_DEVELOPER_TOKEN GOOGLE_ADS_LOGIN_CUSTOMER_ID GADS_READ_ONLY GAD
 export HOME="$TMP/home" XDG_STATE_HOME="$TMP/state" XDG_CACHE_HOME="$TMP/cache" XDG_CONFIG_HOME="$TMP/config"
 mkdir -p "$HOME"
 export GOOGLE_APPLICATION_CREDENTIALS="$TMP/example-credentials.json"
-printf '%s\n' '{"type":"authorized_user","client_id":"example.apps.googleusercontent.com","client_secret":"example-secret","refresh_token":"example-refresh"}' \
+printf '%s\n' '{"type":"authorized_user","client_id":"example.apps.googleusercontent.com","client_secret":"EXAMPLE-DO-NOT-LEAK","refresh_token":"EXAMPLE-DO-NOT-LEAK"}' \
   > "$GOOGLE_APPLICATION_CREDENTIALS"
 chmod 600 "$GOOGLE_APPLICATION_CREDENTIALS"
 
