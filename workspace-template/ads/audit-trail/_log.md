@@ -1,7 +1,7 @@
 # Apply Layer — Audit Trail
 
-> No apply sessions yet. This log will be populated when the apply layer goes live.
+> Every apply, undo and smoke-test session is appended here by the gads-* scripts (attempts and failures included).
 
 ---
 
-<!-- Entries will be appended below in reverse chronological order -->
+<!-- Sessions are appended below, oldest first. -->

@@ -1,0 +1,7 @@
+{
+  "routes": [
+    {"match": ["\"validateOnly\":true"], "response": {"http_code": 200, "body": {}}},
+    {"match": ["campaignBudgets/9001"], "response": {"http_code": 200, "body": {"results": [{"resourceName": "customers/1234567890/campaignBudgets/9001"}]}}},
+    {"match": ["campaignBudgets/9002"], "response": {"http_code": 200, "body": {"results": [{"resourceName": "customers/1234567890/campaignBudgets/9002"}]}}}
+  ]
+}

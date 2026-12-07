@@ -12,25 +12,11 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-PROJECT_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 LIB_DIR="$SCRIPT_DIR/lib"
 
 source "$LIB_DIR/config.sh"
 
-RED='\033[0;31m'
-GREEN='\033[0;32m'
-YELLOW='\033[1;33m'
-BLUE='\033[0;34m'
-CYAN='\033[0;36m'
-BOLD='\033[1m'
-DIM='\033[2m'
-NC='\033[0m'
 
-AUDIT_DIR="${PROJECT_ROOT}/workspace/ads/audit-trail"
-DRAFTS_DIR="${PROJECT_ROOT}/workspace/ads/drafts"
-REGISTRY_FILE="${AUDIT_DIR}/reversal-registry.json"
-ACCOUNT_FILE="${PROJECT_ROOT}/workspace/ads/account.md"
-LOG_FILE="${AUDIT_DIR}/_log.md"
 
 # ═══════════════════════════════════════════════════════════
 # Parse arguments
@@ -45,8 +31,9 @@ while [[ $# -gt 0 ]]; do
     --applied)    SHOW_ALL=false; SHOW_APPLIED=true; shift ;;
     --pending)    SHOW_ALL=false; SHOW_PENDING=true; shift ;;
     --reversals)  SHOW_ALL=false; SHOW_REVERSALS=true; shift ;;
+    --workspace)  GADS_WORKSPACE="${2:?}"; shift 2 ;;
     -h|--help)
-      echo "Usage: gads-status.sh [--applied|--pending|--reversals]"
+      echo "Usage: gads-status.sh [--applied|--pending|--reversals] [--workspace DIR]"
       exit 0
       ;;
     *)
@@ -56,12 +43,19 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+gads_workspace_or_exit0
+AUDIT_DIR="${GADS_WORKSPACE}/audit-trail"
+DRAFTS_DIR="${GADS_WORKSPACE}/drafts"
+REGISTRY_FILE="${AUDIT_DIR}/reversal-registry.json"
+ACCOUNT_FILE="${GADS_WORKSPACE}/account.md"
+LOG_FILE="${AUDIT_DIR}/_log.md"
+
 # ═══════════════════════════════════════════════════════════
 # Header
 # ═══════════════════════════════════════════════════════════
 echo -e "${BOLD}═══════════════════════════════════════════════════════════${NC}"
 echo -e "${BOLD} Google Ads Copilot — Operator Status${NC}"
-echo -e "${BOLD} $(date '+%Y-%m-%d %H:%M %Z')${NC}"
+echo -e "${BOLD} $(gads_now_iso)${NC}"
 echo -e "${BOLD}═══════════════════════════════════════════════════════════${NC}"
 echo ""
 
@@ -89,9 +83,9 @@ if $SHOW_ALL; then
 
   # Check API config
   if [ -n "${GOOGLE_ADS_DEVELOPER_TOKEN:-}" ]; then
-    echo -e "│  Dev Token: ${GREEN}Set${NC}"
+    echo -e "│  Dev Token: set (ignored by Google; safe to remove)"
   else
-    echo -e "│  Dev Token: ${RED}Missing${NC}"
+    echo -e "│  Dev Token: not set (optional — sunset by Google in Sept 2026)"
   fi
 
   if [ -n "${GOOGLE_APPLICATION_CREDENTIALS:-}" ] && [ -f "${GOOGLE_APPLICATION_CREDENTIALS:-}" ]; then
@@ -100,7 +94,7 @@ if $SHOW_ALL; then
     echo -e "│  OAuth:     ${RED}Missing${NC}"
   fi
 
-  echo -e "│  API:       v${GADS_API_VERSION}"
+  echo -e "│  API:       ${GADS_API_VERSION}"
   echo -e "${CYAN}└─────────────────────────────────────────────────────────┘${NC}"
   echo ""
 fi
@@ -180,8 +174,8 @@ if $SHOW_ALL || $SHOW_APPLIED || $SHOW_REVERSALS; then
       done
 
       echo -e "│"
-      echo -e "│  Undo one:  ${DIM}gads-undo.sh <rev-ID>${NC}"
-      echo -e "│  Undo all:  ${DIM}gads-undo.sh --draft <file>${NC}"
+      echo -e "│  Undo one:  ${DIM}gads-undo.sh plan <rev-ID>${NC}"
+      echo -e "│  Undo all:  ${DIM}gads-undo.sh plan --draft <file>${NC}"
       echo -e "│  List all:  ${DIM}gads-undo.sh --list${NC}"
     else
       echo -e "│  ${DIM}No active reversals (${undone_count} undone, ${total_count} total)${NC}"
@@ -241,7 +235,7 @@ if $SHOW_ALL; then
     if [ "$quick_count" -gt 0 ]; then
       echo -e "│  → ${GREEN}Quick-apply candidates available!${NC}"
       echo -e "│    Review: ${DIM}/google-ads draft-summary${NC}"
-      echo -e "│    Apply:  ${DIM}/google-ads apply <draft-file>${NC}"
+      echo -e "│    Apply:  ${DIM}gads-apply.sh plan <draft-file>${NC}"
     else
       echo -e "│  → Review pending drafts: ${DIM}/google-ads draft-summary${NC}"
     fi

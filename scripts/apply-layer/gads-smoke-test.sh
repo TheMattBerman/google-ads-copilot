@@ -1,358 +1,142 @@
 #!/usr/bin/env bash
-# gads-smoke-test.sh — End-to-end write cycle smoke test
+# gads-smoke-test.sh — owner-run, end-to-end LIVE write-cycle check.
 #
-# Usage:
-#   ./gads-smoke-test.sh negative <customer_id> [campaign_id]
-#   ./gads-smoke-test.sh budget <customer_id> [campaign_id]
+#   gads-smoke-test.sh --live negative --customer <CID> --campaign-id <ID> [--workspace DIR]
+#   gads-smoke-test.sh --live budget   --customer <CID> --campaign-id <ID> [--workspace DIR]
 #
-# Modes:
-#   negative  Add exact negative -> verify -> remove -> verify removal
-#   budget    Small bounded budget decrease -> verify -> restore -> verify restore
+# negative: add an EXACT campaign negative "_gads_copilot_smoke_test" → verify →
+#           remove → verify removal.
+# budget:   lower a non-shared campaign budget by min(5%, 1 currency unit) →
+#           verify → restore → verify (held for well under 60 s).
+#
+# Safety: requires --live, an explicit customer and campaign id (no auto-pick),
+# and a confirmation typed as the customer ID on the terminal (/dev/tty, never
+# stdin). Refuses when GADS_READ_ONLY=1. After the first successful mutation a
+# trap restores the account (removes the negative / restores the budget),
+# verifies, and logs — on success, failure, or Ctrl-C. Every run is logged to
+# workspace/ads/audit-trail/.
 
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-LIB_DIR="$SCRIPT_DIR/lib"
-
-source "$LIB_DIR/token-refresh.sh"
-
-RED='\033[0;31m'
-GREEN='\033[0;32m'
-YELLOW='\033[1;33m'
-BLUE='\033[0;34m'
-BOLD='\033[1m'
-NC='\033[0m'
+# shellcheck source=lib/plan.sh
+source "$SCRIPT_DIR/lib/plan.sh"
 
 TEST_KEYWORD="_gads_copilot_smoke_test"
-TEST_MATCH_TYPE="EXACT"
+LIVE=false MODE="" CUSTOMER_ID="" CAMPAIGN_ID=""
 
-MODE="${1:-negative}"
-CUSTOMER_ID="${2:-}"
-CAMPAIGN_ID="${3:-}"
+usage() { sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; }
 
-api_post() {
-  local customer_id="$1"
-  local endpoint="$2"
-  local payload="$3"
-  curl -s -X POST "${GADS_API_BASE}/customers/${customer_id}/${endpoint}" \
-    -H "Authorization: Bearer ${ACCESS_TOKEN}" \
-    -H "developer-token: ${GOOGLE_ADS_DEVELOPER_TOKEN}" \
-    ${GOOGLE_ADS_LOGIN_CUSTOMER_ID:+-H "login-customer-id: ${GOOGLE_ADS_LOGIN_CUSTOMER_ID}"} \
-    -H "Content-Type: application/json" \
-    -d "$payload"
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --live) LIVE=true; shift ;;
+    --customer) CUSTOMER_ID="$(gads_normalize_cid "${2:-}")"; shift 2 ;;
+    --campaign-id) CAMPAIGN_ID="${2:-}"; shift 2 ;;
+    --workspace) export GADS_WORKSPACE="${2:?}"; shift 2 ;;
+    negative|budget) MODE="$1"; shift ;;
+    -h|--help) usage; exit 0 ;;
+    *) echo "Unknown argument: $1" >&2; usage >&2; exit 2 ;;
+  esac
+done
+
+$LIVE || gads_die 2 "This test changes a LIVE account. Re-run with --live (see --help)."
+gads_refuse_if_read_only
+[ -n "$MODE" ] || gads_die 2 "Choose a mode: negative or budget."
+printf '%s' "$CUSTOMER_ID" | grep -Eq '^[0-9]{10}$' || gads_die 2 "--customer must be a 10-digit customer ID."
+printf '%s' "$CAMPAIGN_ID" | grep -Eq '^[0-9]+$' || gads_die 2 "--campaign-id must be a numeric campaign id (no auto-pick)."
+gads_have_tty || gads_die 2 "No interactive terminal: the smoke test needs a typed confirmation on /dev/tty (stdin is never read)."
+gads_require_workspace
+
+echo "Google Ads Copilot — LIVE write-cycle smoke test (API ${GADS_API_VERSION})"
+echo "  Mode: ${MODE}  Customer: ${CUSTOMER_ID}  Campaign id: ${CAMPAIGN_ID}"
+ANSWER=$(gads_read_tty "This will make a temporary LIVE change. Type the customer ID (${CUSTOMER_ID}) to proceed: ")
+[ "$(gads_normalize_cid "$ANSWER")" = "$CUSTOMER_ID" ] || { echo "Cancelled. Nothing was changed."; exit 1; }
+
+ROWS=$(gaql_search "$CUSTOMER_ID" "SELECT campaign.id, campaign.name, campaign_budget.resource_name, campaign_budget.amount_micros, campaign_budget.explicitly_shared FROM campaign WHERE campaign.id = ${CAMPAIGN_ID} AND campaign.status != 'REMOVED'") || gads_die 1 "Campaign lookup failed."
+[ "$(printf '%s' "$ROWS" | jq 'length')" -eq 1 ] || gads_die 1 "Campaign ${CAMPAIGN_ID} not found."
+CAMPAIGN_NAME=$(printf '%s' "$ROWS" | jq -r '.[0].campaign.name')
+
+audit_session_start "Smoke Test" "gads-smoke-test.sh ${MODE}" "$CUSTOMER_ID" "$CAMPAIGN_NAME" 1 "-"
+STEP=0
+log() { STEP=$((STEP + 1)); audit_log_row "$STEP" "$1" "Campaign: ${CAMPAIGN_NAME}" "$2" "$3" "-"; echo "  [$STEP] $1 — $2: $3"; }
+
+RESTORE_KIND="" RESTORE_RN="" RESTORE_MICROS="" RESULT="failed"
+
+restore() {
+  local rc=$?
+  trap - EXIT INT TERM
+  case "$RESTORE_KIND" in
+    negative)
+      local r s
+      r=$(gads_mutate "$CUSTOMER_ID" "$(gads_op_remove campaignCriteria:mutate "$RESTORE_RN")" 0) || true
+      s=$(gads_read_state "$CUSTOMER_ID" "$(jq -n -c --arg rn "$RESTORE_RN" '{kind: "criterion", resource: "campaign_criterion", resource_name: $rn}')" || echo '{}')
+      if [ "$(printf '%s' "$s" | jq -r '.negative_exists')" = "false" ]; then
+        log "RESTORE remove test negative" "$RESTORE_RN" "restored + verified"
+      else
+        log "RESTORE remove test negative" "$RESTORE_RN" "RESTORE NOT VERIFIED — remove it by hand: $(printf '%s' "$r" | jq -r '.error')"
+        rc=1
+      fi
+      ;;
+    budget)
+      local r s
+      r=$(gads_mutate "$CUSTOMER_ID" "$(gads_op_set_budget "$RESTORE_RN" "$RESTORE_MICROS")" 0) || true
+      s=$(gads_read_state "$CUSTOMER_ID" "$(jq -n -c --arg rn "$RESTORE_RN" '{kind: "budget", resource_name: $rn}')" || echo '{}')
+      if [ "$(printf '%s' "$s" | jq -r '.amount_micros')" = "$RESTORE_MICROS" ]; then
+        log "RESTORE budget" "${RESTORE_MICROS} micros" "restored + verified"
+      else
+        log "RESTORE budget" "${RESTORE_MICROS} micros" "RESTORE NOT VERIFIED — set it back by hand: $(printf '%s' "$r" | jq -r '.error')"
+        rc=1
+      fi
+      ;;
+  esac
+  [ "$rc" -eq 0 ] && [ "$RESULT" = "passed" ] || RESULT="failed"
+  audit_session_end "- **Smoke test:** ${MODE} ${RESULT}"
+  echo "Smoke test ${MODE}: ${RESULT}. Logged to ${_SESSION_FILE}"
+  exit "$rc"
 }
 
-find_campaign() {
-  local customer_id="$1"
-  local campaign_id="${2:-}"
-  local mode="${3:-negative}"
-
-  if [ -n "$campaign_id" ]; then
-    local provided_result
-    if [ "$mode" = "budget" ]; then
-      provided_result=$(api_post "$customer_id" "googleAds:searchStream" "$(jq -n --arg cid "$campaign_id" '{query: ("SELECT campaign.id, campaign.name, campaign_budget.explicitly_shared FROM campaign WHERE campaign.id = " + $cid + " LIMIT 1")}')")
-    else
-      provided_result=$(api_post "$customer_id" "googleAds:searchStream" "$(jq -n --arg cid "$campaign_id" '{query: ("SELECT campaign.id, campaign.name FROM campaign WHERE campaign.id = " + $cid + " LIMIT 1")}')")
-    fi
-    local provided_name
-    local provided_shared
-    provided_name=$(echo "$provided_result" | jq -r '.[0].results[0].campaign.name // empty' 2>/dev/null)
-    provided_shared=$(echo "$provided_result" | jq -r '.[0].results[0].campaignBudget.explicitlyShared // false' 2>/dev/null)
-    if [ -z "$provided_name" ]; then
-      echo -e "${RED}❌ Campaign ${campaign_id} not found${NC}" >&2
-      exit 1
-    fi
-    if [ "$mode" = "budget" ] && [ "$provided_shared" = "true" ]; then
-      echo -e "${RED}❌ Campaign ${campaign_id} uses a shared budget, which is out of scope for the budget smoke test${NC}" >&2
-      exit 1
-    fi
-    echo "${campaign_id}|${provided_name}"
-    return 0
+if [ "$MODE" = "negative" ]; then
+  r=$(gads_mutate "$CUSTOMER_ID" "$(gads_op_add_negative_campaign "$CUSTOMER_ID" "$CAMPAIGN_ID" "$TEST_KEYWORD" EXACT)" 0)
+  if [ "$(printf '%s' "$r" | jq -r '.success')" != "true" ]; then
+    log "ADD test negative" "\"${TEST_KEYWORD}\" [EXACT]" "failed: $(printf '%s' "$r" | jq -r '.error')"
+    audit_session_end "- **Smoke test:** negative failed"; exit 1
   fi
-
-  local result
-  if [ "$mode" = "budget" ]; then
-    result=$(api_post "$customer_id" "googleAds:searchStream" '{"query": "SELECT campaign.id, campaign.name, campaign.status, campaign_budget.explicitly_shared FROM campaign WHERE campaign.status != '\''REMOVED'\'' AND campaign_budget.explicitly_shared = FALSE LIMIT 1"}')
-  else
-    result=$(api_post "$customer_id" "googleAds:searchStream" '{"query": "SELECT campaign.id, campaign.name, campaign.status FROM campaign WHERE campaign.status != '\''REMOVED'\'' LIMIT 1"}')
+  RESTORE_RN=$(printf '%s' "$r" | jq -r '.resource_name'); RESTORE_KIND=negative
+  trap restore EXIT INT TERM
+  log "ADD test negative" "$RESTORE_RN" "applied"
+  s=$(gads_read_state "$CUSTOMER_ID" "$(jq -n -c --arg rn "$RESTORE_RN" '{kind: "criterion", resource: "campaign_criterion", resource_name: $rn}')")
+  if [ "$(printf '%s' "$s" | jq -r '.negative_exists')" != "true" ]; then
+    log "VERIFY test negative" "$RESTORE_RN" "not found"; exit 1
   fi
-
-  local found_id found_name
-  found_id=$(echo "$result" | jq -r '.[0].results[0].campaign.id // empty' 2>/dev/null)
-  found_name=$(echo "$result" | jq -r '.[0].results[0].campaign.name // empty' 2>/dev/null)
-
-  if [ -z "$found_id" ]; then
-    echo -e "${RED}❌ No campaigns found${NC}" >&2
-    exit 1
-  fi
-
-  echo "${found_id}|${found_name}"
-}
-
-discover_accounts() {
-  local accounts
-  accounts=$(curl -s "${GADS_API_BASE}/customers:listAccessibleCustomers" \
-    -H "Authorization: Bearer ${ACCESS_TOKEN}" \
-    -H "developer-token: ${GOOGLE_ADS_DEVELOPER_TOKEN}" | jq -r '.resourceNames[]' 2>/dev/null)
-
-  if [ -z "$accounts" ]; then
-    echo -e "  ${RED}❌ No accessible accounts found${NC}"
-    exit 1
-  fi
-
-  echo "  Available accounts:"
-  echo "$accounts" | while read -r rn; do
-    echo "    - ${rn}"
-  done
-  echo ""
-  echo "  Usage: $0 [negative|budget] <customer_id> [campaign_id]"
-  exit 0
-}
-
-run_negative_smoke() {
-  local customer_id="$1"
-  local campaign_id="$2"
-  local campaign_name="$3"
-
-  echo ""
-  echo -e "${BLUE}Step 1: ADD campaign negative \"${TEST_KEYWORD}\" [${TEST_MATCH_TYPE}]${NC}"
-
-  local add_result
-  add_result=$(api_post "$customer_id" "campaignCriteria:mutate" "$(jq -n \
-    --arg campaign "customers/${customer_id}/campaigns/${campaign_id}" \
-    --arg text "$TEST_KEYWORD" \
-    --arg match "$TEST_MATCH_TYPE" \
-    '{operations: [{create: {campaign: $campaign, negative: true, keyword: {text: $text, matchType: $match}}}]}')")
-
-  local resource_name
-  resource_name=$(echo "$add_result" | jq -r '.results[0].resourceName // empty')
-
-  if [ -z "$resource_name" ]; then
-    echo -e "  ${RED}❌ Failed to create negative${NC}"
-    echo "$add_result" | jq . 2>/dev/null || echo "$add_result"
-    exit 1
-  fi
-  echo -e "  ${GREEN}✅ Created: ${resource_name}${NC}"
-
-  echo ""
-  echo -e "${BLUE}Step 2: VERIFY negative exists via GAQL query${NC}"
-
-  local verify_result
-  verify_result=$(api_post "$customer_id" "googleAds:searchStream" "$(jq -n --arg kw "$TEST_KEYWORD" \
-    '{query: ("SELECT campaign.name, campaign_criterion.keyword.text, campaign_criterion.keyword.match_type, campaign_criterion.negative FROM campaign_criterion WHERE campaign_criterion.negative = TRUE AND campaign_criterion.type = '\''KEYWORD'\'' AND campaign_criterion.keyword.text = '\''" + $kw + "'\''")}')")
-
-  local verify_count
-  verify_count=$(echo "$verify_result" | jq '[.[].results // [] | length] | add // 0' 2>/dev/null)
-  if [ "$verify_count" -gt 0 ]; then
-    echo -e "  ${GREEN}✅ Verified: negative keyword found in account${NC}"
-  else
-    echo -e "  ${YELLOW}⚠️  Negative not found via GAQL (may be propagation delay)${NC}"
-  fi
-
-  echo ""
-  echo -e "${BLUE}Step 3: REMOVE test negative${NC}"
-
-  local remove_result
-  remove_result=$(api_post "$customer_id" "campaignCriteria:mutate" "$(jq -n --arg rn "$resource_name" '{operations: [{remove: $rn}]}')")
-  local removed_rn
-  removed_rn=$(echo "$remove_result" | jq -r '.results[0].resourceName // empty')
-
-  if [ -z "$removed_rn" ]; then
-    echo -e "  ${RED}❌ Failed to remove${NC}"
-    echo "$remove_result" | jq . 2>/dev/null || echo "$remove_result"
-    exit 1
-  fi
-  echo -e "  ${GREEN}✅ Removed: ${removed_rn}${NC}"
-
-  echo ""
-  echo -e "${BLUE}Step 4: VERIFY negative removed${NC}"
-
-  local verify2_result
-  verify2_result=$(api_post "$customer_id" "googleAds:searchStream" "$(jq -n --arg kw "$TEST_KEYWORD" \
-    '{query: ("SELECT campaign_criterion.keyword.text FROM campaign_criterion WHERE campaign_criterion.negative = TRUE AND campaign_criterion.type = '\''KEYWORD'\'' AND campaign_criterion.keyword.text = '\''" + $kw + "'\''")}')")
-
-  local verify2_count
-  verify2_count=$(echo "$verify2_result" | jq '[.[].results // [] | length] | add // 0' 2>/dev/null)
-  if [ "$verify2_count" -eq 0 ]; then
-    echo -e "  ${GREEN}✅ Confirmed removed: no matching negatives${NC}"
-  else
-    echo -e "  ${YELLOW}⚠️  Still found ${verify2_count} result(s) — may need propagation time${NC}"
-  fi
-
-  echo ""
-  echo -e "${BOLD}═══════════════════════════════════════════════════════════${NC}"
-  echo -e "${BOLD} Smoke Test Results${NC}"
-  echo -e "${BOLD}═══════════════════════════════════════════════════════════${NC}"
-  echo ""
-  echo "  Mode:          negative"
-  echo "  API Version:   ${GADS_API_VERSION}"
-  echo "  Customer:      ${customer_id}"
-  echo "  Campaign:      ${campaign_name} (${campaign_id})"
-  echo ""
-  echo "  ✅ campaignCriteria:mutate CREATE"
-  echo "  ✅ googleAds:searchStream verify"
-  echo "  ✅ campaignCriteria:mutate REMOVE"
-  echo "  ✅ googleAds:searchStream verify removal"
-  echo ""
-  echo -e "${GREEN}Negative write-cycle smoke test completed.${NC}"
-}
-
-run_budget_smoke() {
-  local customer_id="$1"
-  local campaign_id="$2"
-  local campaign_name="$3"
-
-  echo ""
-  echo -e "${BLUE}Step 1: LOOK UP campaign budget${NC}"
-
-  local budget_query budget_result budget_resource current_micros
-  budget_query=$(jq -n --arg name "$campaign_name" '{query: ("SELECT campaign.name, campaign_budget.resource_name, campaign_budget.amount_micros, campaign_budget.explicitly_shared FROM campaign WHERE campaign.name = '\''" + $name + "'\'' AND campaign.status != '\''REMOVED'\'' LIMIT 1")}')
-  budget_result=$(api_post "$customer_id" "googleAds:searchStream" "$budget_query")
-  budget_resource=$(echo "$budget_result" | jq -r '.[0].results[0].campaignBudget.resourceName // empty' 2>/dev/null)
-  current_micros=$(echo "$budget_result" | jq -r '.[0].results[0].campaignBudget.amountMicros // empty' 2>/dev/null)
-  explicitly_shared=$(echo "$budget_result" | jq -r '.[0].results[0].campaignBudget.explicitlyShared // false' 2>/dev/null)
-
-  if [ -z "$budget_resource" ] || [ -z "$current_micros" ]; then
-    echo -e "  ${RED}❌ Could not resolve campaign budget${NC}"
-    exit 1
-  fi
-  if [ "$explicitly_shared" = "true" ]; then
-    echo -e "  ${RED}❌ Shared campaign budgets are out of scope for the budget smoke test${NC}"
-    exit 1
-  fi
-
-  echo "  Resource: ${budget_resource}"
-  echo "  Current:  ${current_micros} micros"
-
-  local five_pct five_dollars delta_micros max_delta proposed_micros
-  five_pct=$(( (current_micros * 5 + 99) / 100 ))
-  five_dollars=5000000
-  delta_micros="$five_pct"
-  if [ "$delta_micros" -lt "$five_dollars" ]; then
-    delta_micros="$five_dollars"
-  fi
-  max_delta=$(( (current_micros * 10) / 100 ))
-  if [ "$max_delta" -gt 0 ] && [ "$delta_micros" -gt "$max_delta" ]; then
-    delta_micros="$max_delta"
-  fi
-  proposed_micros=$(( current_micros - delta_micros ))
-
-  if [ "$delta_micros" -le 0 ] || [ "$proposed_micros" -le 0 ]; then
-    echo -e "  ${YELLOW}⚠️  Budget too small for a safe budget smoke test${NC}"
-    exit 1
-  fi
-
-  echo "  Proposed: ${proposed_micros} micros"
-
-  echo ""
-  echo -e "${BLUE}Step 2: APPLY bounded budget decrease${NC}"
-  local update_payload update_result update_rn
-  update_payload=$(jq -n --arg rn "$budget_resource" --argjson micros "$proposed_micros" \
-    '{operations: [{updateMask: "amount_micros", update: {resourceName: $rn, amountMicros: $micros}}]}')
-  update_result=$(api_post "$customer_id" "campaignBudgets:mutate" "$update_payload")
-  update_rn=$(echo "$update_result" | jq -r '.results[0].resourceName // empty' 2>/dev/null)
-
-  if [ -z "$update_rn" ]; then
-    echo -e "  ${RED}❌ Failed to mutate budget${NC}"
-    echo "$update_result" | jq . 2>/dev/null || echo "$update_result"
-    exit 1
-  fi
-  echo -e "  ${GREEN}✅ Updated: ${update_rn}${NC}"
-
-  echo ""
-  echo -e "${BLUE}Step 3: VERIFY updated budget${NC}"
-  local verify_result got_micros
-  verify_result=$(api_post "$customer_id" "googleAds:searchStream" "$budget_query")
-  got_micros=$(echo "$verify_result" | jq -r '.[0].results[0].campaignBudget.amountMicros // empty' 2>/dev/null)
-
-  if [ "$got_micros" = "$proposed_micros" ]; then
-    echo -e "  ${GREEN}✅ Verified: budget now ${got_micros} micros${NC}"
-  else
-    echo -e "  ${RED}❌ Verification failed: got ${got_micros}, expected ${proposed_micros}${NC}"
-    exit 1
-  fi
-
-  echo ""
-  echo -e "${BLUE}Step 4: RESTORE original budget${NC}"
-  local restore_payload restore_result restore_rn
-  restore_payload=$(jq -n --arg rn "$budget_resource" --argjson micros "$current_micros" \
-    '{operations: [{updateMask: "amount_micros", update: {resourceName: $rn, amountMicros: $micros}}]}')
-  restore_result=$(api_post "$customer_id" "campaignBudgets:mutate" "$restore_payload")
-  restore_rn=$(echo "$restore_result" | jq -r '.results[0].resourceName // empty' 2>/dev/null)
-
-  if [ -z "$restore_rn" ]; then
-    echo -e "  ${RED}❌ Failed to restore budget${NC}"
-    echo "$restore_result" | jq . 2>/dev/null || echo "$restore_result"
-    exit 1
-  fi
-  echo -e "  ${GREEN}✅ Restored: ${restore_rn}${NC}"
-
-  echo ""
-  echo -e "${BLUE}Step 5: VERIFY restored budget${NC}"
-  local verify_restore_result restored_micros
-  verify_restore_result=$(api_post "$customer_id" "googleAds:searchStream" "$budget_query")
-  restored_micros=$(echo "$verify_restore_result" | jq -r '.[0].results[0].campaignBudget.amountMicros // empty' 2>/dev/null)
-
-  if [ "$restored_micros" = "$current_micros" ]; then
-    echo -e "  ${GREEN}✅ Verified: budget restored to ${restored_micros} micros${NC}"
-  else
-    echo -e "  ${RED}❌ Restore verification failed: got ${restored_micros}, expected ${current_micros}${NC}"
-    exit 1
-  fi
-
-  echo ""
-  echo -e "${BOLD}═══════════════════════════════════════════════════════════${NC}"
-  echo -e "${BOLD} Smoke Test Results${NC}"
-  echo -e "${BOLD}═══════════════════════════════════════════════════════════${NC}"
-  echo ""
-  echo "  Mode:          budget"
-  echo "  API Version:   ${GADS_API_VERSION}"
-  echo "  Customer:      ${customer_id}"
-  echo "  Campaign:      ${campaign_name} (${campaign_id})"
-  echo "  Before:        ${current_micros} micros"
-  echo "  Test value:    ${proposed_micros} micros"
-  echo "  Restored:      ${restored_micros} micros"
-  echo ""
-  echo "  ✅ campaignBudgets:mutate UPDATE"
-  echo "  ✅ googleAds:searchStream verify"
-  echo "  ✅ campaignBudgets:mutate RESTORE"
-  echo "  ✅ googleAds:searchStream verify restore"
-  echo ""
-  echo -e "${GREEN}Budget write-cycle smoke test completed.${NC}"
-}
-
-echo -e "${BOLD}═══════════════════════════════════════════════════════════${NC}"
-echo -e "${BOLD} Google Ads Copilot — Write Cycle Smoke Test${NC}"
-echo -e "${BOLD} API Version: ${GADS_API_VERSION}${NC}"
-echo -e "${BOLD}═══════════════════════════════════════════════════════════${NC}"
-echo ""
-
-echo -n "  Acquiring token... "
-ACCESS_TOKEN=$(get_access_token)
-echo -e "${GREEN}✅${NC}"
-
-if [ -z "$CUSTOMER_ID" ]; then
-  echo ""
-  echo "  No customer ID provided. Discovering accounts..."
-  discover_accounts
+  log "VERIFY test negative" "$RESTORE_RN" "verified"
+  RESULT=passed
+  exit 0   # trap removes the negative and verifies the removal
 fi
 
-case "$MODE" in
-  negative|budget) ;;
-  *)
-    echo -e "${RED}Unknown mode: ${MODE}${NC}"
-    echo "Usage: $0 [negative|budget] <customer_id> [campaign_id]"
-    exit 1
-    ;;
-esac
+# budget mode
+BUDGET_RN=$(printf '%s' "$ROWS" | jq -r '.[0].campaignBudget.resourceName // ""')
+CURRENT=$(printf '%s' "$ROWS" | jq -r '(.[0].campaignBudget.amountMicros // "0") | tonumber')
+SHARED=$(printf '%s' "$ROWS" | jq -r '.[0].campaignBudget.explicitlyShared // false')
+[ -n "$BUDGET_RN" ] || gads_die 1 "Campaign has no budget."
+[ "$SHARED" != "true" ] || gads_die 1 "Shared budgets are out of scope for the smoke test."
+DELTA=$(( CURRENT * 5 / 100 ))
+[ "$DELTA" -gt 1000000 ] && DELTA=1000000
+TEST_MICROS=$(( (CURRENT - DELTA) / 10000 * 10000 ))
+[ "$DELTA" -gt 0 ] && [ "$TEST_MICROS" -gt 0 ] && [ "$TEST_MICROS" -lt "$CURRENT" ] || gads_die 1 "Budget too small for a safe smoke test."
 
-echo "  Customer ID: ${CUSTOMER_ID}"
-campaign_info=$(find_campaign "$CUSTOMER_ID" "$CAMPAIGN_ID" "$MODE")
-CAMPAIGN_ID="${campaign_info%%|*}"
-CAMPAIGN_NAME="${campaign_info#*|}"
-echo "  Campaign:    ${CAMPAIGN_NAME} (${CAMPAIGN_ID})"
-
-case "$MODE" in
-  negative) run_negative_smoke "$CUSTOMER_ID" "$CAMPAIGN_ID" "$CAMPAIGN_NAME" ;;
-  budget) run_budget_smoke "$CUSTOMER_ID" "$CAMPAIGN_ID" "$CAMPAIGN_NAME" ;;
-esac
+r=$(gads_mutate "$CUSTOMER_ID" "$(gads_op_set_budget "$BUDGET_RN" "$TEST_MICROS")" 0)
+if [ "$(printf '%s' "$r" | jq -r '.success')" != "true" ]; then
+  log "LOWER budget" "${CURRENT} -> ${TEST_MICROS}" "failed: $(printf '%s' "$r" | jq -r '.error')"
+  audit_session_end "- **Smoke test:** budget failed"; exit 1
+fi
+RESTORE_KIND=budget RESTORE_RN="$BUDGET_RN" RESTORE_MICROS="$CURRENT"
+trap restore EXIT INT TERM
+log "LOWER budget" "${CURRENT} -> ${TEST_MICROS} micros" "applied"
+s=$(gads_read_state "$CUSTOMER_ID" "$(jq -n -c --arg rn "$BUDGET_RN" '{kind: "budget", resource_name: $rn}')")
+if [ "$(printf '%s' "$s" | jq -r '.amount_micros')" != "$TEST_MICROS" ]; then
+  log "VERIFY lowered budget" "expected ${TEST_MICROS}" "mismatch: got $(printf '%s' "$s" | jq -r '.amount_micros')"
+  exit 1   # trap restores the original budget
+fi
+log "VERIFY lowered budget" "${TEST_MICROS} micros" "verified"
+RESULT=passed
+exit 0     # trap restores the original budget and verifies

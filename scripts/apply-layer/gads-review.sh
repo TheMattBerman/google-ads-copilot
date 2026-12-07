@@ -12,22 +12,12 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-PROJECT_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 LIB_DIR="$SCRIPT_DIR/lib"
 
 source "$LIB_DIR/config.sh"
 source "$LIB_DIR/parse-draft.sh"
 
-RED='\033[0;31m'
-GREEN='\033[0;32m'
-YELLOW='\033[1;33m'
-BLUE='\033[0;34m'
-CYAN='\033[0;36m'
-BOLD='\033[1m'
-DIM='\033[2m'
-NC='\033[0m'
 
-DRAFTS_DIR="${PROJECT_ROOT}/workspace/ads/drafts"
 
 # ═══════════════════════════════════════════════════════════
 # Parse arguments
@@ -38,6 +28,7 @@ DRAFT_FILE=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --all)     REVIEW_ALL=true; shift ;;
+    --workspace) GADS_WORKSPACE="${2:?}"; shift 2 ;;
     -h|--help)
       echo "Usage: gads-review.sh <draft-file> | --all"
       echo ""
@@ -119,9 +110,9 @@ render_review_checkbox() {
 review_draft() {
   local draft_file="$1"
 
-  # Resolve relative paths
-  if [[ "$draft_file" != /* ]]; then
-    draft_file="${PROJECT_ROOT}/${draft_file}"
+  # Relative paths resolve against the current directory, then the workspace drafts dir.
+  if [ ! -f "$draft_file" ] && [ -f "${GADS_WORKSPACE}/drafts/$(basename "$draft_file")" ]; then
+    draft_file="${GADS_WORKSPACE}/drafts/$(basename "$draft_file")"
   fi
 
   if [ ! -f "$draft_file" ]; then
@@ -139,10 +130,8 @@ review_draft() {
 
   # Parse the draft
   local parsed
-  parsed=$(parse_draft "$draft_file" 2>/dev/null)
-
-  if [ -z "$parsed" ]; then
-    echo -e "${RED}Could not parse draft.${NC}"
+  if ! parsed=$(parse_draft "$draft_file"); then
+    echo -e "${RED}Could not parse draft (see errors above). A manifest must be fixed before it can be planned.${NC}"
     return 1
   fi
 
@@ -189,6 +178,7 @@ review_draft() {
     esac
 
     printf "    %s %-3d %-16s \"%-25s [%s]\n" "$icon" "$((i + 1))" "$action_type" "${keyword}\"" "$match_type"
+    echo "          Campaign: ${campaign:-?}$( [ "$adgroup" != "-" ] && [ "$adgroup" != "null" ] && printf ' / Ad group: %s' "$adgroup")"
     if [ -n "$reason" ] && [ "$reason" != "null" ]; then
       echo -e "          ${DIM}${reason:0:80}${NC}"
     fi
@@ -273,8 +263,20 @@ review_draft() {
   esac
 
   echo ""
-  echo -e "  ${DIM}To apply:    gads-apply.sh ${draft_file}${NC}"
-  echo -e "  ${DIM}To dry-run:  gads-apply.sh --dry-run ${draft_file}${NC}"
+  local unparseable mode
+  mode=$(echo "$parsed" | jq -r '.mode')
+  unparseable=$(echo "$parsed" | jq -r '(.unparseable // [])[] | "    ! \(.type) \"\(.keyword)\": \(.parse_error)"')
+  if [ -n "$unparseable" ]; then
+    echo -e "  ${YELLOW}Unparseable actions (never applied):${NC}"
+    echo "$unparseable"
+    echo ""
+  fi
+  if [ "$mode" = "legacy" ]; then
+    echo -e "  ${YELLOW}No ## Apply Manifest: this draft cannot be applied until you run${NC}"
+    echo -e "  ${DIM}  gads-apply.sh convert ${draft_file}${NC}"
+  else
+    echo -e "  ${DIM}To plan (dry run + confirm code):  gads-apply.sh plan ${draft_file}${NC}"
+  fi
   echo ""
 }
 
@@ -317,8 +319,11 @@ review_all() {
 # Dispatch
 # ═══════════════════════════════════════════════════════════
 if $REVIEW_ALL; then
+  gads_workspace_or_exit0
+  DRAFTS_DIR="${GADS_WORKSPACE}/drafts"
   review_all
 elif [ -n "$DRAFT_FILE" ]; then
+  gads_resolve_workspace
   review_draft "$DRAFT_FILE"
 else
   echo "Usage: gads-review.sh <draft-file> | --all"
