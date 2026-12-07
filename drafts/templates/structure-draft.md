@@ -25,7 +25,7 @@ Account: [Customer ID / Name]
 ### Change 2: ...
 
 ## Dependencies
-- [e.g., "Add negatives from 2026-03-14-east-coast-negatives.md before restructuring"]
+- [e.g., "Add negatives from 2026-03-14-acme-plumbing-negatives.md before restructuring"]
 
 ## Confidence
 [High / Medium / Low] — [reasoning]

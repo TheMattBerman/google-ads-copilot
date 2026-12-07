@@ -109,7 +109,7 @@ When the operator says "apply this draft" or "/google-ads apply [draft-file]":
 
 **Step 1: Dry Run Display**
 ```markdown
-## Dry Run: 2026-03-15-east-coast-negatives.md
+## Dry Run: 2026-03-15-acme-plumbing-negatives.md
 
 ### Mutations (13 total):
 
@@ -172,7 +172,7 @@ Every applied action gets a **reversal record** stored alongside it:
 ### Action: ADD NEGATIVE "near me" [PHRASE]
 - **Applied at:** 2026-03-15T14:30:00Z
 - **Applied by:** operator (Matt)
-- **Draft source:** 2026-03-15-east-coast-negatives.md
+- **Draft source:** 2026-03-15-acme-plumbing-negatives.md
 - **Account:** Acme Equipment Co. (1234567890)
 - **Target:** Campaign "Website traffic-Search"
 - **Reversal:** REMOVE negative keyword "near me" [PHRASE] from Campaign "Website traffic-Search"
@@ -225,7 +225,7 @@ workspace/ads/audit-trail/
 ## 2026-03-15 14:30 — Apply Session
 
 **Operator:** Matt
-**Draft:** 2026-03-15-east-coast-negatives.md
+**Draft:** 2026-03-15-acme-plumbing-negatives.md
 **Account:** Acme Equipment Co. (1234567890)
 **Actions:** 13 negative additions + 1 keyword pause
 **Result:** 14/14 succeeded
@@ -268,7 +268,7 @@ Each session gets a detailed log with:
       "accountId": "1234567890",
       "appliedAt": "2026-03-15T14:30:00Z",
       "appliedBy": "operator",
-      "draftSource": "2026-03-15-east-coast-negatives.md",
+      "draftSource": "2026-03-15-acme-plumbing-negatives.md",
       "reversalAction": "REMOVE_NEGATIVE",
       "reversalResourceName": "customers/1234567890/campaignCriteria/98765432",
       "status": "active",

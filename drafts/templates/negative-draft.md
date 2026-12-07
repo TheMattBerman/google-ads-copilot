@@ -78,7 +78,7 @@ Existing negatives that aren't wrong, but are scoped too broadly or placed at th
 ---
 
 ## Dependencies
-- [e.g., "Apply structure changes from 2026-03-14-east-coast-structure.md first" or "None"]
+- [e.g., "Apply structure changes from 2026-03-14-acme-plumbing-structure.md first" or "None"]
 
 ## Confidence
 [High / Medium / Low] — [reasoning]

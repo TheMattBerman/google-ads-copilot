@@ -162,7 +162,7 @@ plan_cooldown_scoped() {
   mkdir -p "$GADS_WORKSPACE/audit-trail"
   # Same campaign NAME in another account, and a renamed campaign (same id) here.
   jq -n '{version: 2, reversals: [
-    {id: "rev-20261205-aaaaaa", action: "SET_CAMPAIGN_DAILY_BUDGET", accountId: "9998887777", campaignId: "111",
+    {id: "rev-20261205-aaaaaa", action: "SET_CAMPAIGN_DAILY_BUDGET", accountId: "0000000000", campaignId: "111",
      campaignName: "Brand Search", appliedAt: "2026-12-05T12:00:00Z", status: "active"},
     {id: "rev-20261205-bbbbbb", action: "SET_CAMPAIGN_DAILY_BUDGET", accountId: "1234567890", campaignId: "222",
      campaignName: "Generic (old name)", appliedAt: "2026-12-05T12:00:00Z", status: "undone", undoneAt: "2026-12-05T13:00:00Z"}]}' \

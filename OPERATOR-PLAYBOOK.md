@@ -58,8 +58,8 @@ This is how you run an account with the agent. Connect, analyze, review what it 
 | # | Customer ID | Name                    | Type    |
 |---|-------------|-------------------------|---------|
 | 1 | 1234567890  | Acme Equipment Co.      | Direct  |
-| 2 | 9876543210  | Metro Recycling LLC     | Direct  |
-| 3 | 5551234567  | [Manager Account]       | MCC     |
+| 2 | 1112223333  | Metro Recycling LLC     | Direct  |
+| 3 | 0000000000  | [Manager Account]       | MCC     |
 
 Currently selected: Acme Equipment Co. (1234567890)
 ```

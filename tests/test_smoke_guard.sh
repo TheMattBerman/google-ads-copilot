@@ -68,7 +68,7 @@ smoke_wrong_confirmation_cancels() {
   t_setup
   _smoke_fixture "$(_budget 50000000)" "$(_neg_exists)"
   local out rc=0
-  out=$(run_with_tty "9999999999
+  out=$(run_with_tty "0000000000
 " "$SMOKE" --live negative --customer 1234567890 --campaign-id 111 2>&1) || rc=$?
   assert_exit 1 "$rc"
   assert_eq 0 "$(mock_count '.path | test(":mutate$")')"

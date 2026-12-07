@@ -1,152 +1,86 @@
 # Publish Checklist — Google Ads Copilot
 
-Use this checklist before every public release or share. The goal is to ensure no real client data, credentials, or internal-only artifacts leak into public-facing materials.
+Maintainer doc. Run this before every public release or share so no real client data, credentials, or internal-only artifacts leak. (`scripts/package/build-release.sh` leaves this file out of release bundles.)
 
 ---
 
-## 1. Credential & Secret Scan
+## 1. Automated checks
 
-- [ ] `data/google-ads-adc-authorized-user.json` — **MUST NOT be committed to any public repo.** Contains OAuth client_id, client_secret, and refresh_token.
-- [ ] `data/google-ads-mcp.test.env.sh` — **MUST NOT be committed.** Contains developer token, project ID.
-- [ ] `.env` files — check for any stray environment files with secrets.
-- [ ] `scripts/` — no hardcoded customer IDs, tokens, or API keys in shell scripts.
-- [ ] Verify `.gitignore` covers all credential files (see below).
-
-### Quick scan command
 ```bash
-# Run from project root
-grep -rn "client_secret\|refresh_token\|DEVELOPER_TOKEN\|GOCSPX-\|emerald-digital" \
-  --include="*.md" --include="*.sh" --include="*.json" \
-  --exclude-dir=.git --exclude-dir=examples/internal . \
-  | grep -v PUBLISH-CHECKLIST | grep -v .gitignore
+export GADS_OFFLINE=1
+./tests/run.sh                    # includes tests/test_privacy.sh and tests/test_docs.sh
+python3 -B evals/run.py
+./scripts/build-examples.sh && git diff --exit-code -- examples/
+```
+
+`tests/test_privacy.sh` fails on:
+- any 10-digit number or `NNN-NNN-NNNN` pattern in tracked files outside `tests/fixtures/`, `evals/fixtures/` and `examples/`, except the sample IDs `1234567890`, `0000000000`, `1112223333`;
+- `client_secret` / `refresh_token` values other than template placeholders (`YOUR_…`, `*-DO-NOT-LEAK`), and credential-shaped strings;
+- any line of your **private denylist**, if it exists.
+
+### Private client identifiers
+
+Put real client business names, domains, account slugs and customer IDs — one per line — in:
+
+```
+~/.config/google-ads-copilot/publish-denylist.txt
+```
+
+That file is **never committed**. `tests/test_privacy.sh` and `scripts/package/build-release.sh` grep the tree / the staged bundle for every line in it. Owner spot check:
+
+```bash
+[ ! -f ~/.config/google-ads-copilot/publish-denylist.txt ] || ! grep -RInFf ~/.config/google-ads-copilot/publish-denylist.txt --exclude-dir=.git .
 ```
 
 ---
 
-## 2. Client Data Sanitization
+## 2. Credentials
 
-### Real names / identifiers that MUST NOT appear in public files:
-- Client business names (any real company name from actual accounts)
-- Customer IDs (CIDs) from real accounts
-- Real campaign names tied to identifiable businesses
-- Real website URLs of client properties
-- Dollar amounts from real accounts (generalize or anonymize)
-- Employee / contact names from client organizations
+- [ ] No credentials in the repo. The kit keeps them in `~/.config/google-ads-copilot/` (`gads-auth.sh --init`), outside any checkout.
+- [ ] Legacy local files stay gitignored: `data/google-ads-adc-authorized-user.json`, `data/google-ads-mcp.test.env.sh`, `*.env`.
+- [ ] `scripts/` contains no hardcoded customer IDs, tokens, or API keys.
 
-### Where to check:
-- [ ] `README.md` — no real client names or CIDs
-- [ ] `ARCHITECTURE.md` — no real client names
-- [ ] `OPERATOR-PLAYBOOK.md` — example outputs use fictional accounts
-- [ ] `APPLY-LAYER.md` — example outputs use fictional accounts
-- [ ] `scripts/apply-layer/README.md` — no real CIDs in examples
-- [ ] `examples/*.md` (public examples) — all use fictional businesses
-- [ ] `examples/internal/` — this directory is excluded from public distribution
+---
 
-### Fictional names safe for public use:
-- **Acme Equipment Co.** (CID: 1234567890) — industrial equipment seller
-- **Metro Recycling LLC** (CID: 9876543210) — local recycling facility
-- **Precision CRM** — SaaS CRM for law firms (used in original synthetic examples)
+## 3. Client data
+
+Must not appear in public files: client business names, real customer IDs, real campaign names tied to identifiable businesses, client URLs, real dollar amounts, employee/contact names.
+
+Fictional names safe for public use:
+- **Acme Equipment Co.** (CID `1234567890`) — industrial equipment seller
+- **Acme Plumbing** (slug `acme-plumbing`) — local service business used in draft-name examples
+- **Metro Recycling LLC** (CID `1112223333`) — local recycling facility
+- **Precision CRM** — SaaS CRM for law firms (original synthetic examples)
 - Use `example.com` domains, never real URLs
 
-### Quick scan command
-```bash
-# Scan for known real-client patterns (update as needed)
-grep -rn "East Coast Container\|Cooper Recyc\|Cooper Tank\|Allocco\|8468311086\|9035206178\|emerald-digital-main\|coopertank\.com\|eastcoastcontainer" \
-  --include="*.md" --include="*.sh" \
-  --exclude-dir=.git --exclude-dir=examples/internal --exclude-dir=workspace --exclude-dir=reports . \
-  | grep -v PUBLISH-CHECKLIST
-```
+`examples/internal/`, `workspace/` and `reports/` are gitignored and never shipped.
 
 ---
 
-## 3. Directory Structure for Distribution
+## 4. What ships
 
-### Include in public distribution:
-```
-README.md
-ARCHITECTURE.md
-APPLY-LAYER.md
-OPERATOR-PLAYBOOK.md
-DEMO-WORKFLOW.md
-CHANGELOG.md
-LICENSE
-install.sh
-google-ads/              # Orchestrator skill
-skills/                  # All 15 analytical skills
-scripts/apply-layer/     # CLI scripts (no embedded secrets)
-scripts/list-customers.sh
-scripts/test-mcp.sh
-data/mcp-config.md       # Setup instructions (no credentials)
-data/gaql-recipes.md
-data/export-formats.md
-data/LIVE-TEST-CHECKLIST.md
-drafts/                  # Draft templates
-examples/*.md            # Public sanitized examples only
-evals/
-workspace-template/
-```
+`scripts/package/build-release.sh` (version from `VERSION`) stages: top-level docs, `CLAUDE.md`, `AGENTS.md`, `VERSION`, `LICENSE`, `install.sh`, `uninstall.sh`, `google-ads/`, `skills/`, `agents/`, `scripts/`, `drafts/`, `data/`, `evals/`, `tests/`, `examples/` (minus `internal/`), `workspace-template/`.
 
-### EXCLUDE from public distribution:
-```
-workspace/               # Live account data
-examples/internal/       # Real-client live examples
-reports/                 # Internal audit reports
-data/google-ads-adc-authorized-user.json    # OAuth credentials
-data/google-ads-mcp.test.env.sh             # Developer token + project
-data/google-ads-mcp.openclaw.patch-example.json  # May contain project refs
-data/mcporter.google-ads-mcp.patch.json     # May contain project refs
-CLAUDE.md                # Internal project notes
-MILESTONES.md            # Internal milestones
-NEXT-IMPROVEMENTS.md     # Internal roadmap
-README-OPENCLAW.md       # Internal integration notes
-APPLY-IMPLEMENTATION.md  # Internal implementation notes
-.claude-plugin/          # Internal plugin config
-```
+It excludes: this checklist, `workspace/`, `examples/internal/`, `reports/`, `.github/`, `__pycache__/`, local credential files. It fails on credential-shaped strings and on any denylist hit.
 
 ---
 
-## 4. Content Quality Pass
+## 5. Content pass
 
-- [ ] README.md reads as a polished project introduction, not an internal dev log
-- [ ] No TODO/FIXME comments in public-facing files
+- [ ] README reads as a project introduction, not a dev log
 - [ ] No "we tested on X's account" language — use "tested on real accounts"
-- [ ] Examples feel realistic but are clearly not real companies
-- [ ] OPERATOR-PLAYBOOK.md walkthrough uses fictional account names
-- [ ] CHANGELOG.md is current with the latest release
+- [ ] Examples are realistic but clearly fictional
+- [ ] CHANGELOG is current and `VERSION` matches it
 
 ---
 
-## 5. Functional Checks
+## 6. Functional checks
 
-- [ ] `install.sh` runs cleanly on a fresh system
-- [ ] `./install.sh auto` doesn't reference excluded files
-- [ ] Skills load correctly (each SKILL.md is self-contained)
-- [ ] `workspace-template/` is clean (no leftover data from real accounts)
-- [ ] `evals/` runs or at least doesn't error on missing fixtures
-
----
-
-## 6. Pre-Commit Automation (Recommended)
-
-Add to `.git/hooks/pre-commit` or CI:
-```bash
-#!/bin/bash
-# Block commits containing likely credential patterns
-if git diff --cached --name-only | xargs grep -l "GOCSPX-\|refresh_token.*1//\|client_secret.*GOCSPX" 2>/dev/null; then
-  echo "❌ BLOCKED: Credential-like pattern found in staged files."
-  exit 1
-fi
-
-# Block commits with known real CIDs in public-facing files
-if git diff --cached -- '*.md' ':!examples/internal/*' ':!workspace/*' ':!reports/*' ':!CLAUDE.md' ':!MILESTONES.md' ':!NEXT-IMPROVEMENTS.md' | grep -E '8468311086|9035206178'; then
-  echo "❌ BLOCKED: Real client CID found in public-facing file."
-  exit 1
-fi
-```
+- [ ] `./install.sh --target "$(mktemp -d)" --dry-run` and a real install to a temp dir work
+- [ ] `./uninstall.sh --target <that dir>` leaves it empty
+- [ ] `./install.sh <dist/google-ads-copilot-$(cat VERSION).tar.gz> --target "$(mktemp -d)"` works
+- [ ] CI is green on ubuntu-latest and macos-latest
 
 ---
 
-## Checklist Version
-
-Last updated: 2026-03-15
-Author: Publish-prep automation
+Last updated: 2026-12-07

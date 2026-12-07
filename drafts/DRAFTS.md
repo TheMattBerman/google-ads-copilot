@@ -17,10 +17,10 @@ Drafts are **concrete, staged proposed actions** that the copilot writes when an
 workspace/ads/drafts/
 ├── _index.md                         # Queue: pending and historical draft status
 ├── _summary.md                       # Current prioritized backlog view
-├── _batch-2026-03-14-east-coast.md   # Audit packet for one multi-draft run
-├── 2026-03-14-east-coast-negatives.md
-├── 2026-03-14-east-coast-structure.md
-├── 2026-03-12-east-coast-rsa-refresh.md
+├── _batch-2026-03-14-acme-plumbing.md   # Audit packet for one multi-draft run
+├── 2026-03-14-acme-plumbing-negatives.md
+├── 2026-03-14-acme-plumbing-structure.md
+├── 2026-03-12-acme-plumbing-rsa-refresh.md
 └── ...
 ```
 
@@ -117,17 +117,17 @@ Each analytical skill decides whether findings warrant a draft:
 # Draft Queue
 
 ## Proposed
-- [ ] 2026-03-14-east-coast-negatives.md — P1 | 8 negative keywords for Campaign X | Depends on: none
-- [ ] 2026-03-14-east-coast-structure.md — P2 | Split branded traffic from generic | Depends on: negatives first
+- [ ] 2026-03-14-acme-plumbing-negatives.md — P1 | 8 negative keywords for Campaign X | Depends on: none
+- [ ] 2026-03-14-acme-plumbing-structure.md — P2 | Split branded traffic from generic | Depends on: negatives first
 
 ## Approved
-- [x] 2026-03-12-east-coast-rsa-refresh.md — P3 | 5 new headlines for Ad Group Y | Ready to apply
+- [x] 2026-03-12-acme-plumbing-rsa-refresh.md — P3 | 5 new headlines for Ad Group Y | Ready to apply
 
 ## Applied
-- [x] 2026-03-08-east-coast-negatives.md — Job-seeker exclusions (applied 2026-03-09)
+- [x] 2026-03-08-acme-plumbing-negatives.md — Job-seeker exclusions (applied 2026-03-09)
 
 ## Rejected
-- [x] 2026-03-05-east-coast-budget-realloc.md — Premature: tracking not trusted yet
+- [x] 2026-03-05-acme-plumbing-budget-realloc.md — Premature: tracking not trusted yet
 ```
 
 ## Draft Naming Convention
@@ -139,9 +139,9 @@ YYYY-MM-DD-[account-slug]-[type].md
 ```
 
 Examples:
-- `2026-03-14-east-coast-negatives.md`
+- `2026-03-14-acme-plumbing-negatives.md`
 - `2026-03-14-cooper-structure.md`
-- `2026-03-14-east-coast-tracking-fix.md`
+- `2026-03-14-acme-plumbing-tracking-fix.md`
 
 The slug should be a short, recognizable identifier derived from the account's descriptive name in `workspace/ads/account.md`:
 - Lowercase, ASCII, hyphenated

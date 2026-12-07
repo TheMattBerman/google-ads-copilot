@@ -3,7 +3,7 @@
 > Budget writes fail closed when measurement is not trustworthy enough.
 
 ## Input Mode
-- Connected mode against fictional account `Metro Recycling LLC (9876543210)`
+- Connected mode against fictional account `Metro Recycling LLC (1112223333)`
 - Audit source: `/google-ads audit`
 
 ## Drafts Created
@@ -22,7 +22,7 @@
 ./scripts/apply-layer/gads-apply.sh --dry-run workspace/ads/drafts/2026-03-17-metro-budget.md
 
 Step 1: Parsing draft...
-  Account:  Metro Recycling LLC (9876543210)
+  Account:  Metro Recycling LLC (1112223333)
   Actions:  2
   Status:   proposed
 

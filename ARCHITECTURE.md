@@ -124,11 +124,11 @@ Every skill that produces actionable findings writes to the drafts system:
 
 ```
 workspace/ads/drafts/
-├── 2026-03-14-east-coast-negatives.md   # Specific negatives to add
-├── 2026-03-14-east-coast-structure.md   # Structure changes to make
-├── 2026-03-12-east-coast-rsa-refresh.md # RSA copy changes
-├── 2026-03-10-east-coast-budget-realloc.md
-├── _batch-2026-03-14-east-coast.md      # Audit packet for one multi-draft run
+├── 2026-03-14-acme-plumbing-negatives.md   # Specific negatives to add
+├── 2026-03-14-acme-plumbing-structure.md   # Structure changes to make
+├── 2026-03-12-acme-plumbing-rsa-refresh.md # RSA copy changes
+├── 2026-03-10-acme-plumbing-budget-realloc.md
+├── _batch-2026-03-14-acme-plumbing.md      # Audit packet for one multi-draft run
 ├── _summary.md                           # Current prioritized backlog view
 └── _index.md                             # Draft queue with status
 ```
@@ -413,7 +413,7 @@ google-ads-copilot/
 - [x] Add draft review workflow to daily operator
 - [x] Add "negatives to remove/narrow/move" sections to negative draft template
 - [x] Tighten tracking confidence rubric with explicit thresholds
-- [x] Account-slug naming for drafts (e.g., `2026-03-14-east-coast-negatives.md`)
+- [x] Account-slug naming for drafts (e.g., `2026-03-14-acme-plumbing-negatives.md`)
 - [x] Batch summary file for multi-draft audit runs
 - [x] Draft review checklist UX improvements
 
