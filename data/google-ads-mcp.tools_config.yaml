@@ -1,0 +1,12 @@
+# google-ads-mcp tools config for Google Ads Copilot (google-ads-mcp==0.0.6).
+# Point GOOGLE_ADS_MCP_TOOLS_CONFIG at the absolute path of this file.
+#
+# The upstream server enables write tools (assets, labels) by default. This kit
+# keeps the MCP server READ-ONLY: every live write goes through the audited
+# gads-* apply layer (plan → confirm → commit → verify → log → undo).
+namespaces:
+  customers: true   # customers_list_accessible_customers
+  search: true      # search_search
+  metadata: true    # metadata_get_resource_metadata
+  labels: false     # labels_manage_labels, labels_manage_label_associations (writes)
+  assets: false     # assets_create_asset, assets_upload_video_asset (writes)

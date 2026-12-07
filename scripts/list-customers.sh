@@ -1,40 +1,36 @@
 #!/usr/bin/env bash
-# list-customers.sh — Discover and display all accessible Google Ads accounts
+# list-customers.sh — list the Google Ads accounts your credentials can access.
 #
 # Usage:
+#   source ~/.config/google-ads-copilot/env.sh
 #   ./scripts/list-customers.sh
 #
-# Output: Table of customer IDs and names
-# Prerequisites: mcporter configured with google-ads-mcp
+# Read-only. Calls customers:listAccessibleCustomers (REST) through scripts/lib/http.sh.
 
 set -euo pipefail
 
-echo "Discovering accessible Google Ads accounts..."
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck source=lib/http.sh
+source "$SCRIPT_DIR/lib/http.sh"
+
+echo "Discovering accessible Google Ads accounts (API ${GADS_API_VERSION})..."
 echo ""
 
-if ! command -v mcporter &>/dev/null; then
-  echo "Error: mcporter not found. Install: npm install -g mcporter"
-  exit 1
-fi
-
-RESULT=$(mcporter call google-ads-mcp list_accessible_customers '{}' --output raw 2>&1)
-
-if [ $? -ne 0 ]; then
-  echo "Error calling MCP server:"
-  echo "$RESULT"
+if ! RESULT=$(gads_http GET "customers:listAccessibleCustomers"); then
+  echo "Error listing accounts: $(gads_error_summary "$RESULT")"
   echo ""
-  echo "Check your MCP configuration — see data/mcp-config.md"
+  echo "Check your setup with: $SCRIPT_DIR/gads-doctor.sh"
   exit 1
 fi
 
-echo "Accessible Accounts:"
+echo "Accessible accounts:"
 echo "═══════════════════════════════════════════"
-echo "$RESULT"
+printf '%s' "$RESULT" | jq -r '(.body.resourceNames // [])[] | sub("^customers/"; "")'
 echo "═══════════════════════════════════════════"
 echo ""
-echo "To test a specific account:"
-echo "  ./scripts/test-mcp.sh <customer_id>"
+echo "Check one account:"
+echo "  $SCRIPT_DIR/gads-doctor.sh --customer <customer_id>"
 echo ""
-echo "To start an audit:"
+echo "Start an audit:"
 echo "  /google-ads connect select <customer_id>"
 echo "  /google-ads audit"

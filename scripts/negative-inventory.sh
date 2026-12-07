@@ -8,27 +8,46 @@ set -euo pipefail
 # reporting only when shared_set.type is available.
 #
 # Usage:
-#   source data/google-ads-mcp.test.env.sh
+#   source ~/.config/google-ads-copilot/env.sh
 #   ./scripts/negative-inventory.sh <customer-id>
+#
+# Read-only. Calls the Google Ads REST API through scripts/lib/gaql.sh.
 
-CID="${1:-}"
-if [[ -z "$CID" ]]; then
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck source=lib/gaql.sh
+source "$SCRIPT_DIR/lib/gaql.sh"
+
+CID="$(gads_normalize_cid "${1:-}")"
+if [ -z "$CID" ]; then
   echo "Usage: $0 <customer-id>" >&2
   exit 1
 fi
 
-call() {
-  mcporter call "$1"
-}
+ERR_FILE=$(mktemp "${TMPDIR:-/tmp}/gads-neginv.XXXXXX")
+trap 'rm -f "$ERR_FILE"' EXIT
 
-count_rows() {
-  local key="$1"
-  python3 -c 'import re, sys; key=sys.argv[1]; text=sys.stdin.read(); print(len(re.findall(r"\"%s\":" % re.escape(key), text)))' "$key"
+# run_query GAQL → sets QROWS (JSON array) and QERR ("" or the error summary).
+QROWS="[]" QERR=""
+run_query() {
+  local rc=0
+  QERR=""
+  QROWS=$(gaql_search "$CID" "$1" 2>"$ERR_FILE" </dev/null) || rc=$?
+  if [ "$rc" -eq 3 ]; then cat "$ERR_FILE" >&2; exit 3; fi
+  if [ "$rc" -ne 0 ]; then
+    QERR="$(sed 's/^GAQL error: //' "$ERR_FILE")"
+    QROWS="[]"
+  fi
 }
+row_count() { printf '%s' "$1" | jq 'length'; }
+print_rows() { printf '%s' "$1" | jq -c '.[]'; }
 
-extract_field_values() {
-  local key="$1"
-  python3 -c 'import re, sys; key=sys.argv[1]; text=sys.stdin.read(); [print(m.group(2) if m.group(2) is not None else m.group(3)) for m in re.finditer(r"\"%s\":\s*(\"([^\"]*)\"|([0-9]+))" % re.escape(key), text)]' "$key"
+# A required query failing means we can't verify anything: say so and stop.
+require_ok() {
+  if [ -n "$QERR" ]; then
+    echo "Query error ($1): $QERR" >&2
+    echo "Cannot build a negative inventory without this query. Check access with scripts/gads-doctor.sh." >&2
+    exit 1
+  fi
 }
 
 echo "## Negative Inventory"
@@ -36,165 +55,118 @@ echo "- Customer ID: $CID"
 echo
 
 # 1. Campaign-level negatives
-CAMPAIGN_NEG=$(call "google-ads-mcp.search(customer_id:\"$CID\",resource:\"campaign_criterion\",fields:[\"campaign.name\",\"campaign_criterion.keyword.text\",\"campaign_criterion.keyword.match_type\",\"campaign_criterion.negative\"],conditions:[\"campaign_criterion.negative = TRUE\",\"campaign_criterion.type = 'KEYWORD'\"],limit:200)" 2>&1 || true)
-CAMPAIGN_NEG_ROWS=$(printf '%s\n' "$CAMPAIGN_NEG" | count_rows "campaign_criterion.keyword.text")
-
+run_query "SELECT campaign.name, campaign_criterion.keyword.text, campaign_criterion.keyword.match_type, campaign_criterion.negative FROM campaign_criterion WHERE campaign_criterion.negative = TRUE AND campaign_criterion.type = 'KEYWORD' AND campaign_criterion.status != 'REMOVED' LIMIT 200"
+require_ok "campaign negatives"
+CAMPAIGN_NEG=$QROWS
+CAMPAIGN_NEG_ROWS=$(row_count "$CAMPAIGN_NEG")
 echo "### Campaign-level negatives"
 echo "Rows: $CAMPAIGN_NEG_ROWS"
-if [[ "$CAMPAIGN_NEG_ROWS" -gt 0 ]]; then
-  echo "$CAMPAIGN_NEG"
-else
-  echo "None found."
-fi
+if [ "$CAMPAIGN_NEG_ROWS" -gt 0 ]; then print_rows "$CAMPAIGN_NEG"; else echo "None found."; fi
 echo
 
 # 2. Ad-group-level negatives
-ADGROUP_NEG=$(call "google-ads-mcp.search(customer_id:\"$CID\",resource:\"ad_group_criterion\",fields:[\"campaign.name\",\"ad_group.name\",\"ad_group_criterion.keyword.text\",\"ad_group_criterion.keyword.match_type\",\"ad_group_criterion.negative\"],conditions:[\"ad_group_criterion.negative = TRUE\",\"ad_group_criterion.type = 'KEYWORD'\"],limit:200)" 2>&1 || true)
-ADGROUP_NEG_ROWS=$(printf '%s\n' "$ADGROUP_NEG" | count_rows "ad_group_criterion.keyword.text")
-
+run_query "SELECT campaign.name, ad_group.name, ad_group_criterion.keyword.text, ad_group_criterion.keyword.match_type, ad_group_criterion.negative FROM ad_group_criterion WHERE ad_group_criterion.negative = TRUE AND ad_group_criterion.type = 'KEYWORD' AND ad_group_criterion.status != 'REMOVED' LIMIT 200"
+require_ok "ad group negatives"
+ADGROUP_NEG=$QROWS
+ADGROUP_NEG_ROWS=$(row_count "$ADGROUP_NEG")
 echo "### Ad-group-level negatives"
 echo "Rows: $ADGROUP_NEG_ROWS"
-if [[ "$ADGROUP_NEG_ROWS" -gt 0 ]]; then
-  echo "$ADGROUP_NEG"
-else
-  echo "None found."
-fi
+if [ "$ADGROUP_NEG_ROWS" -gt 0 ]; then print_rows "$ADGROUP_NEG"; else echo "None found."; fi
 echo
 
 # 3. Shared sets (minimal discovery first)
-SHARED_SET_MIN=$(call "google-ads-mcp.search(customer_id:\"$CID\",resource:\"shared_set\",fields:[\"shared_set.id\",\"shared_set.name\"],limit:100)" 2>&1 || true)
-SHARED_SET_DISCOVERED_ROWS=$(printf '%s\n' "$SHARED_SET_MIN" | count_rows "shared_set.id")
-
+run_query "SELECT shared_set.id, shared_set.name FROM shared_set LIMIT 100"
+SHARED_SET_MIN=$QROWS
+SHARED_SET_DISCOVERED_ROWS=$(row_count "$SHARED_SET_MIN")
 echo "### Shared sets (minimal discovery)"
 echo "Rows: $SHARED_SET_DISCOVERED_ROWS"
-if [[ "$SHARED_SET_DISCOVERED_ROWS" -gt 0 ]]; then
-  echo "$SHARED_SET_MIN"
-else
-  echo "None found."
-fi
+if [ "$SHARED_SET_DISCOVERED_ROWS" -gt 0 ]; then print_rows "$SHARED_SET_MIN"; else echo "None found."; fi
+[ -z "$QERR" ] || echo "Query error: $QERR"
 echo
 
 # 4. Shared set type verification
-SHARED_SET_TYPED=$(call "google-ads-mcp.search(customer_id:\"$CID\",resource:\"shared_set\",fields:[\"shared_set.resource_name\",\"shared_set.name\",\"shared_set.type\"],limit:100)" 2>&1 || true)
+run_query "SELECT shared_set.resource_name, shared_set.name, shared_set.type FROM shared_set LIMIT 100"
+SHARED_SET_TYPED=$QROWS
 SHARED_SET_TYPE_VERIFIED=1
 SHARED_SET_TYPE_NOTE="none"
 SHARED_NEG_LIST_ROWS=0
 CAMPAIGN_SHARED_ROWS=0
 SHARED_CRIT_ROWS=0
-declare -a NEG_SHARED_SET_RESOURCES=()
-declare -a NEG_SHARED_SET_NAMES=()
-
-if printf '%s\n' "$SHARED_SET_TYPED" | grep -qi "error"; then
+NEG_SETS_TSV=""
+if [ -n "$QERR" ]; then
   SHARED_SET_TYPE_VERIFIED=0
   SHARED_SET_TYPE_NOTE="Negative-list type could not be verified from shared_set."
 fi
 
 echo "### Shared-set type verification"
-if [[ "$SHARED_SET_TYPE_VERIFIED" -eq 1 ]]; then
-  SHARED_SET_RESOURCES=()
-  while IFS= read -r value; do
-    [[ -n "$value" ]] && SHARED_SET_RESOURCES+=("$value")
-  done < <(printf '%s\n' "$SHARED_SET_TYPED" | extract_field_values "shared_set.resource_name")
-
-  SHARED_SET_NAMES=()
-  while IFS= read -r value; do
-    [[ -n "$value" ]] && SHARED_SET_NAMES+=("$value")
-  done < <(printf '%s\n' "$SHARED_SET_TYPED" | extract_field_values "shared_set.name")
-
-  SHARED_SET_TYPES=()
-  while IFS= read -r value; do
-    [[ -n "$value" ]] && SHARED_SET_TYPES+=("$value")
-  done < <(printf '%s\n' "$SHARED_SET_TYPED" | extract_field_values "shared_set.type")
-
-  for i in "${!SHARED_SET_RESOURCES[@]}"; do
-    [[ "${SHARED_SET_TYPES[$i]:-}" == "NEGATIVE_KEYWORDS" ]] || continue
-    NEG_SHARED_SET_RESOURCES+=("${SHARED_SET_RESOURCES[$i]}")
-    NEG_SHARED_SET_NAMES+=("${SHARED_SET_NAMES[$i]:-}")
-  done
-
-  SHARED_NEG_LIST_ROWS=${#NEG_SHARED_SET_RESOURCES[@]}
+if [ "$SHARED_SET_TYPE_VERIFIED" -eq 1 ]; then
+  NEG_SETS_TSV=$(printf '%s' "$SHARED_SET_TYPED" | jq -r '.[] | select(.sharedSet.type == "NEGATIVE_KEYWORDS")
+    | [(.sharedSet.resourceName // ""), (.sharedSet.name // "unnamed")] | @tsv')
+  SHARED_NEG_LIST_ROWS=$(printf '%s' "$SHARED_SET_TYPED" | jq '[.[] | select(.sharedSet.type == "NEGATIVE_KEYWORDS")] | length')
   echo "Verified negative keyword shared sets: $SHARED_NEG_LIST_ROWS"
-  if [[ "$SHARED_NEG_LIST_ROWS" -gt 0 ]]; then
-    for i in "${!NEG_SHARED_SET_RESOURCES[@]}"; do
-      echo "- ${NEG_SHARED_SET_NAMES[$i]:-unnamed} (${NEG_SHARED_SET_RESOURCES[$i]})"
-    done
+  if [ "$SHARED_NEG_LIST_ROWS" -gt 0 ]; then
+    printf '%s' "$SHARED_SET_TYPED" | jq -r '.[] | select(.sharedSet.type == "NEGATIVE_KEYWORDS")
+      | "- \(.sharedSet.name // "unnamed") (\(.sharedSet.resourceName // ""))"'
   else
     echo "No verified negative keyword shared sets found."
   fi
 else
   echo "$SHARED_SET_TYPE_NOTE"
-  echo "$SHARED_SET_TYPED"
+  echo "Query error: $QERR"
 fi
 echo
 
-# 5. Campaign-to-shared-set links
-if [[ "$SHARED_SET_TYPE_VERIFIED" -eq 1 ]]; then
+if [ "$SHARED_SET_TYPE_VERIFIED" -eq 1 ]; then
+  # 5. Campaign-to-shared-set links
   echo "### Campaign -> shared negative-list attachments"
-  if [[ "$SHARED_NEG_LIST_ROWS" -gt 0 ]]; then
-    for resource in "${NEG_SHARED_SET_RESOURCES[@]}"; do
-      CAMPAIGN_SHARED=$(call "google-ads-mcp.search(customer_id:\"$CID\",resource:\"campaign_shared_set\",fields:[\"campaign.name\",\"campaign_shared_set.shared_set\"],conditions:[\"campaign_shared_set.shared_set = '$resource'\"],limit:100)" 2>&1 || true)
-      ROWS=$(printf '%s\n' "$CAMPAIGN_SHARED" | count_rows "campaign_shared_set.shared_set")
-      CAMPAIGN_SHARED_ROWS=$((CAMPAIGN_SHARED_ROWS + ROWS))
-      if [[ "$ROWS" -gt 0 ]]; then
-        echo "$CAMPAIGN_SHARED"
-      fi
-    done
-  fi
-
+  while IFS="$(printf '\t')" read -r resource _name; do
+    [ -n "$resource" ] || continue
+    run_query "SELECT campaign.name, campaign_shared_set.shared_set FROM campaign_shared_set WHERE campaign_shared_set.shared_set = '$(gads_gaql_escape "$resource")' LIMIT 100"
+    ROWS=$(row_count "$QROWS")
+    CAMPAIGN_SHARED_ROWS=$((CAMPAIGN_SHARED_ROWS + ROWS))
+    [ "$ROWS" -eq 0 ] || print_rows "$QROWS"
+  done <<EOF_SETS
+$NEG_SETS_TSV
+EOF_SETS
   echo "Rows: $CAMPAIGN_SHARED_ROWS"
-  if [[ "$CAMPAIGN_SHARED_ROWS" -eq 0 ]]; then
-    echo "None found."
-  fi
+  [ "$CAMPAIGN_SHARED_ROWS" -ne 0 ] || echo "None found."
   echo
 
   # 6. Shared criteria / actual keywords in verified negative shared lists
   echo "### Shared negative-list keyword members"
-  if [[ "$SHARED_NEG_LIST_ROWS" -gt 0 ]]; then
-    for resource in "${NEG_SHARED_SET_RESOURCES[@]}"; do
-      SHARED_CRIT=$(call "google-ads-mcp.search(customer_id:\"$CID\",resource:\"shared_criterion\",fields:[\"shared_criterion.shared_set\",\"shared_criterion.keyword.text\",\"shared_criterion.keyword.match_type\"],conditions:[\"shared_criterion.shared_set = '$resource'\",\"shared_criterion.type = 'KEYWORD'\"],limit:200)" 2>&1 || true)
+  while IFS="$(printf '\t')" read -r resource _name; do
+    [ -n "$resource" ] || continue
+    run_query "SELECT shared_criterion.shared_set, shared_criterion.keyword.text, shared_criterion.keyword.match_type FROM shared_criterion WHERE shared_criterion.shared_set = '$(gads_gaql_escape "$resource")' AND shared_criterion.type = 'KEYWORD' LIMIT 200"
+    if [ -n "$QERR" ]; then
       # If the type filter errors, fall back to an unfiltered per-set query.
-      if printf '%s\n' "$SHARED_CRIT" | grep -qi "error"; then
-        SHARED_CRIT=$(call "google-ads-mcp.search(customer_id:\"$CID\",resource:\"shared_criterion\",fields:[\"shared_criterion.shared_set\",\"shared_criterion.keyword.text\"],conditions:[\"shared_criterion.shared_set = '$resource'\"],limit:200)" 2>&1 || true)
-      fi
-      ROWS=$(printf '%s\n' "$SHARED_CRIT" | count_rows "shared_criterion.keyword.text")
-      SHARED_CRIT_ROWS=$((SHARED_CRIT_ROWS + ROWS))
-      if [[ "$ROWS" -gt 0 ]]; then
-        echo "$SHARED_CRIT"
-      fi
-    done
-  fi
-
+      run_query "SELECT shared_criterion.shared_set, shared_criterion.keyword.text FROM shared_criterion WHERE shared_criterion.shared_set = '$(gads_gaql_escape "$resource")' LIMIT 200"
+    fi
+    ROWS=$(printf '%s' "$QROWS" | jq '[.[] | select(.sharedCriterion.keyword.text != null)] | length')
+    SHARED_CRIT_ROWS=$((SHARED_CRIT_ROWS + ROWS))
+    [ "$ROWS" -eq 0 ] || print_rows "$QROWS"
+  done <<EOF_SETS
+$NEG_SETS_TSV
+EOF_SETS
   echo "Rows: $SHARED_CRIT_ROWS"
-  if [[ "$SHARED_CRIT_ROWS" -eq 0 ]]; then
-    echo "None found."
-  fi
+  [ "$SHARED_CRIT_ROWS" -ne 0 ] || echo "None found."
 else
-  CAMPAIGN_SHARED=$(call "google-ads-mcp.search(customer_id:\"$CID\",resource:\"campaign_shared_set\",fields:[\"campaign.name\",\"campaign_shared_set.shared_set\"],limit:100)" 2>&1 || true)
-  CAMPAIGN_SHARED_ROWS=$(printf '%s\n' "$CAMPAIGN_SHARED" | count_rows "campaign_shared_set.shared_set")
-
+  run_query "SELECT campaign.name, campaign_shared_set.shared_set FROM campaign_shared_set LIMIT 100"
+  CAMPAIGN_SHARED=$QROWS
+  CAMPAIGN_SHARED_ROWS=$(row_count "$CAMPAIGN_SHARED")
   echo "### Campaign -> shared-set attachments (type unverified)"
   echo "Rows: $CAMPAIGN_SHARED_ROWS"
-  if [[ "$CAMPAIGN_SHARED_ROWS" -gt 0 ]]; then
-    echo "$CAMPAIGN_SHARED"
-  else
-    echo "None found."
-  fi
+  if [ "$CAMPAIGN_SHARED_ROWS" -gt 0 ]; then print_rows "$CAMPAIGN_SHARED"; else echo "None found."; fi
   echo
 
-  SHARED_CRIT=$(call "google-ads-mcp.search(customer_id:\"$CID\",resource:\"shared_criterion\",fields:[\"shared_criterion.shared_set\",\"shared_criterion.keyword.text\",\"shared_criterion.keyword.match_type\"],conditions:[\"shared_criterion.type = 'KEYWORD'\"],limit:200)" 2>&1 || true)
-  # If the type filter errors, fall back to unfiltered (some MCP surfaces do not support it).
-  if printf '%s\n' "$SHARED_CRIT" | grep -qi "error"; then
-    SHARED_CRIT=$(call "google-ads-mcp.search(customer_id:\"$CID\",resource:\"shared_criterion\",fields:[\"shared_criterion.shared_set\",\"shared_criterion.keyword.text\"],limit:200)" 2>&1 || true)
+  run_query "SELECT shared_criterion.shared_set, shared_criterion.keyword.text, shared_criterion.keyword.match_type FROM shared_criterion WHERE shared_criterion.type = 'KEYWORD' LIMIT 200"
+  if [ -n "$QERR" ]; then
+    run_query "SELECT shared_criterion.shared_set, shared_criterion.keyword.text FROM shared_criterion LIMIT 200"
   fi
-  SHARED_CRIT_ROWS=$(printf '%s\n' "$SHARED_CRIT" | count_rows "shared_criterion.keyword.text")
-
+  SHARED_CRIT=$QROWS
+  SHARED_CRIT_ROWS=$(printf '%s' "$SHARED_CRIT" | jq '[.[] | select(.sharedCriterion.keyword.text != null)] | length')
   echo "### Shared-set keyword members (type unverified)"
   echo "Rows: $SHARED_CRIT_ROWS"
-  if [[ "$SHARED_CRIT_ROWS" -gt 0 ]]; then
-    echo "$SHARED_CRIT"
-  else
-    echo "None found."
-  fi
+  if [ "$SHARED_CRIT_ROWS" -gt 0 ]; then print_rows "$SHARED_CRIT"; else echo "None found."; fi
 fi
 echo
 
@@ -205,7 +177,7 @@ echo "## Negative Inventory Diagnostics"
 echo "- Campaign negatives: $CAMPAIGN_NEG_ROWS"
 echo "- Ad-group negatives: $ADGROUP_NEG_ROWS"
 echo "- Shared sets discovered: $SHARED_SET_DISCOVERED_ROWS"
-if [[ "$SHARED_SET_TYPE_VERIFIED" -eq 1 ]]; then
+if [ "$SHARED_SET_TYPE_VERIFIED" -eq 1 ]; then
   echo "- Shared negative lists: $SHARED_NEG_LIST_ROWS"
   echo "- Shared negative-list attachments: $CAMPAIGN_SHARED_ROWS"
   echo "- Shared negative-list keyword members: $SHARED_CRIT_ROWS"
@@ -216,9 +188,9 @@ else
   echo "- Diagnostic note: $SHARED_SET_TYPE_NOTE"
 fi
 
-if [[ "$CAMPAIGN_NEG_ROWS" -gt 0 || "$ADGROUP_NEG_ROWS" -gt 0 || ( "$SHARED_SET_TYPE_VERIFIED" -eq 1 && "$SHARED_CRIT_ROWS" -gt 0 ) ]]; then
+if [ "$CAMPAIGN_NEG_ROWS" -gt 0 ] || [ "$ADGROUP_NEG_ROWS" -gt 0 ] || { [ "$SHARED_SET_TYPE_VERIFIED" -eq 1 ] && [ "$SHARED_CRIT_ROWS" -gt 0 ]; }; then
   echo "- Verification result: Negatives are active in the account"
-elif [[ "$SHARED_SET_TYPE_VERIFIED" -eq 1 ]]; then
+elif [ "$SHARED_SET_TYPE_VERIFIED" -eq 1 ]; then
   echo "- Verification result: No negatives found anywhere"
 else
   echo "- Verification result: Shared-set negatives could not be verified"

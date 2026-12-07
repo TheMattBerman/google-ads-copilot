@@ -5,8 +5,8 @@ Use this checklist before running a live connected-mode analysis on a new accoun
 ## Pre-Flight
 
 ### 1. MCP Connectivity
-- [ ] Run `./scripts/test-mcp.sh` — all green
-- [ ] Run `./scripts/list-customers.sh` — target account visible
+- [ ] Run `<kit>/scripts/gads-doctor.sh --customer <CID>` — all green
+- [ ] Run `<kit>/scripts/list-customers.sh` — target account visible
 - [ ] Verify the correct customer ID matches the business name you expect
 
 ### 2. Account Selection
@@ -18,7 +18,7 @@ Use this checklist before running a live connected-mode analysis on a new accoun
 
 ### 3. Data Availability Check
 - [ ] Test a campaign query with `DURING LAST_30_DAYS`
-- [ ] If empty, test with `DURING LAST_90_DAYS`
+- [ ] If empty, test with an explicit 90-day `BETWEEN` range (`LAST_90_DAYS` is not a valid GAQL literal)
 - [ ] Note which date range produces data
 - [ ] Check if any campaigns are ENABLED (vs all paused)
 
@@ -75,7 +75,7 @@ Use this checklist before running a live connected-mode analysis on a new accoun
 
 4. **Smart campaign limitations:** Smart campaigns don't support all GAQL queries (limited date segmentation, no keyword control). Expect incomplete data from Smart campaigns.
 
-5. **mcporter output truncation:** Default mcporter output shows only the first result. Use `--output raw` to see all results.
+5. **Output truncation:** Hosts may truncate long tool output. Use narrower queries and explicit limits instead of one huge query.
 
 6. **Empty date ranges on dormant accounts:** If LAST_30_DAYS returns nothing, don't give up. Use the fallback chain. Historical data is still valuable for intent mapping and negative recommendations.
 
