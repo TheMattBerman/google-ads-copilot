@@ -37,7 +37,8 @@ if [ ! -d "$FIX_HTTP" ] || [ ! -d "$FIX_WS" ]; then
   exit 1
 fi
 
-TMP=$(mktemp -d "${TMPDIR:-/tmp}/gads-examples.XXXXXX")
+_tmpbase="${TMPDIR:-/tmp}"; _tmpbase="${_tmpbase%/}"   # macOS TMPDIR ends in "/"
+TMP=$(mktemp -d "$_tmpbase/gads-examples.XXXXXX")
 trap 'rm -rf "$TMP"' EXIT
 
 # Deterministic, offline, isolated environment.
