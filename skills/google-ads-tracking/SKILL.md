@@ -8,10 +8,12 @@ description: >
 
 # Google Ads Tracking
 
+> **Kit files.** `<kit>` is the `google-ads` skill directory: `~/.claude/skills/google-ads` (Claude Code), `~/.codex/skills/google-ads` (Codex), or the repo root in a git checkout. Find it with `<kit>/scripts/gads-home.sh` if unsure. **Workspace** (`workspace/ads/`) is always relative to the user's current project directory, never inside `<kit>`.
+
 Read first:
-- `google-ads/references/operator-thesis.md`
-- `google-ads/references/tracking-playbook.md`
-- `google-ads/references/deliverable-templates.md`
+- `<kit>/references/operator-thesis.md`
+- `<kit>/references/tracking-playbook.md`
+- `<kit>/references/deliverable-templates.md`
 
 Read workspace if available:
 - `workspace/ads/account.md`
@@ -82,7 +84,7 @@ WHERE campaign.status = 'ENABLED'
 ORDER BY metrics.conversions DESC
 ```
 
-See `data/gaql-recipes.md` for additional queries.
+See `<kit>/data/gaql-recipes.md` for additional queries.
 
 ### Date Range Fallback
 
@@ -96,14 +98,14 @@ Ask the user for:
 - GA4 conversion import settings (if applicable)
 - Any notes on tracking implementation
 
-See `data/export-formats.md` for recommended format.
+See `<kit>/data/export-formats.md` for recommended format.
 
 ---
 
 ## Diagnostic Framework
 
 ### 1. Can we trust the account?
-Assign a tracking confidence level immediately using the rubric in `google-ads/references/tracking-playbook.md`.
+Assign a tracking confidence level immediately using the rubric in `<kit>/references/tracking-playbook.md`.
 
 | Level | Meaning | Action |
 |-------|---------|--------|
@@ -160,7 +162,7 @@ For each problem found, assess:
 ### Tracking Fix Draft
 **Trigger:** Any tracking problem at Medium confidence or lower.
 
-Create using `drafts/templates/tracking-draft.md`:
+Create using `<kit>/drafts/templates/tracking-draft.md`:
 - Write to `workspace/ads/drafts/YYYY-MM-DD-[account-slug]-tracking-fix.md`
 - Include specific fixes: what to change, current vs. proposed state
 - Note the impact on reported conversions ("Conversions will appear to drop ~40%")

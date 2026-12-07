@@ -8,12 +8,14 @@ description: >
 
 # Google Ads Structure
 
+> **Kit files.** `<kit>` is the `google-ads` skill directory: `~/.claude/skills/google-ads` (Claude Code), `~/.codex/skills/google-ads` (Codex), or the repo root in a git checkout. Find it with `<kit>/scripts/gads-home.sh` if unsure. **Workspace** (`workspace/ads/`) is always relative to the user's current project directory, never inside `<kit>`.
+
 Read first:
-- `google-ads/references/operator-thesis.md`
-- `google-ads/references/intent-map.md`
-- `google-ads/references/query-patterns.md`
-- `google-ads/references/structure-playbook.md`
-- `google-ads/references/deliverable-templates.md`
+- `<kit>/references/operator-thesis.md`
+- `<kit>/references/intent-map.md`
+- `<kit>/references/query-patterns.md`
+- `<kit>/references/structure-playbook.md`
+- `<kit>/references/deliverable-templates.md`
 
 Read workspace if available:
 - `workspace/ads/account.md`
@@ -85,7 +87,7 @@ ORDER BY metrics.cost_micros DESC
 LIMIT 300
 ```
 
-See `data/gaql-recipes.md` for additional queries.
+See `<kit>/data/gaql-recipes.md` for additional queries.
 
 ### Export Mode (no MCP)
 
@@ -116,7 +118,7 @@ Ask the user for:
 ### Structure Draft
 **Trigger:** Analysis identifies intent mixing with measurable performance impact.
 
-Create using `drafts/templates/structure-draft.md`:
+Create using `<kit>/drafts/templates/structure-draft.md`:
 - Write to `workspace/ads/drafts/YYYY-MM-DD-[account-slug]-structure.md`
 - Specify: current state, proposed state, keywords to move, budget impact, risk, reversibility
 - Note dependencies on other drafts (e.g., "Add negatives first to prevent traffic bleed during restructure")

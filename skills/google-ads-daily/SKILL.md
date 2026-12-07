@@ -8,12 +8,14 @@ description: >
 
 # Google Ads Daily Operator
 
+> **Kit files.** `<kit>` is the `google-ads` skill directory: `~/.claude/skills/google-ads` (Claude Code), `~/.codex/skills/google-ads` (Codex), or the repo root in a git checkout. Find it with `<kit>/scripts/gads-home.sh` if unsure. **Workspace** (`workspace/ads/`) is always relative to the user's current project directory, never inside `<kit>`.
+
 Read first:
-- `google-ads/references/operator-thesis.md`
-- `google-ads/references/query-patterns.md`
-- `google-ads/references/tracking-playbook.md`
-- `google-ads/references/structure-playbook.md`
-- `google-ads/references/deliverable-templates.md`
+- `<kit>/references/operator-thesis.md`
+- `<kit>/references/query-patterns.md`
+- `<kit>/references/tracking-playbook.md`
+- `<kit>/references/structure-playbook.md`
+- `<kit>/references/deliverable-templates.md`
 
 Read workspace if available:
 - `workspace/ads/account.md`
@@ -90,7 +92,7 @@ WHERE campaign.status = 'ENABLED'
 
 For prior-period comparison, run the campaign performance query with `BETWEEN` dates for the preceding 7 days.
 
-See `data/gaql-recipes.md` for additional queries.
+See `<kit>/data/gaql-recipes.md` for additional queries.
 
 ### Date Range Fallback
 
@@ -103,7 +105,7 @@ Ask the user for:
 - Any recent change history
 - Optionally: impression share data
 
-See `data/export-formats.md` for recommended export format.
+See `<kit>/data/export-formats.md` for recommended export format.
 
 ---
 
@@ -119,8 +121,8 @@ See `data/export-formats.md` for recommended export format.
 ## Draft Output
 The daily review **does not usually produce new drafts** — its job is to surface what matters and flag urgency. However:
 
-- If it identifies an **urgent waste problem** (e.g., $200+ burned on junk queries overnight), create a quick negative draft using `drafts/templates/negative-draft.md`
-- If it identifies a **budget emergency** (e.g., strong campaign exhausting budget by noon), create a budget draft using `drafts/templates/budget-draft.md`
+- If it identifies an **urgent waste problem** (e.g., $200+ burned on junk queries overnight), create a quick negative draft using `<kit>/drafts/templates/negative-draft.md`
+- If it identifies a **budget emergency** (e.g., strong campaign exhausting budget by noon), create a budget draft using `<kit>/drafts/templates/budget-draft.md`
 - Always **surface existing pending drafts** from the index — "You have 3 pending drafts awaiting review"
 
 Threshold for daily-triggered drafts: only when the finding is time-sensitive enough that waiting for the next scheduled analysis would waste significant spend.

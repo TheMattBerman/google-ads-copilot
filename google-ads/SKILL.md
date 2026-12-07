@@ -10,6 +10,8 @@ argument-hint: daily | search-terms | intent-map | negatives | tracking | struct
 
 # Google Ads Copilot
 
+> **Kit files.** `<kit>` is the `google-ads` skill directory: `~/.claude/skills/google-ads` (Claude Code), `~/.codex/skills/google-ads` (Codex), or the repo root in a git checkout. Find it with `<kit>/scripts/gads-home.sh` if unsure. **Workspace** (`workspace/ads/`) is always relative to the user's current project directory, never inside `<kit>`.
+
 Google Ads is a language game disguised as a dashboard.
 
 Most accounts do not fail because the buttons are wrong.
@@ -69,11 +71,11 @@ Every skill needs data. The system supports two modes. **Always determine the mo
 **Connected mode** — preferred. The `google-ads-mcp` MCP server is configured and accessible.
 - Test: call `list_accessible_customers` via MCP. If it returns customer IDs, you're connected.
 - Data: pull live account data using GAQL queries via the MCP `search` tool.
-- See `data/gaql-recipes.md` for query templates per skill.
+- See `<kit>/data/gaql-recipes.md` for query templates per skill.
 
 **Export mode** — fallback. No MCP server, or user explicitly provides exported data.
 - User pastes CSV, screenshots, or text from Google Ads UI.
-- See `data/export-formats.md` for recommended export formats per skill.
+- See `<kit>/data/export-formats.md` for recommended export formats per skill.
 - All analysis still works — just with static data instead of live queries.
 
 ### Step 2: Identify Account
@@ -91,7 +93,7 @@ In export mode:
 
 ### Step 3: Pull Data
 
-Each skill has specific GAQL queries (documented in its own SKILL.md and in `data/gaql-recipes.md`).
+Each skill has specific GAQL queries (documented in its own SKILL.md and in `<kit>/data/gaql-recipes.md`).
 
 **MCP call pattern:**
 ```
@@ -137,7 +139,7 @@ At the start of every analysis, state which mode is active:
 
 or
 
-> **Mode: Export** — analyzing provided data. For live access, configure the `google-ads-mcp` MCP server (see `data/mcp-config.md`).
+> **Mode: Export** — analyzing provided data. For live access, configure the `google-ads-mcp` MCP server (see `<kit>/data/mcp-config.md`).
 
 ---
 
@@ -157,12 +159,12 @@ When analysis produces **actionable findings**, skills write draft documents for
 
 ### Draft mechanics
 
-1. **Choose the right template** from `drafts/templates/` (negative-draft.md, structure-draft.md, budget-draft.md, rsa-draft.md, tracking-draft.md)
+1. **Choose the right template** from `<kit>/drafts/templates/` (negative-draft.md, structure-draft.md, budget-draft.md, rsa-draft.md, tracking-draft.md)
 2. **Derive the account slug** from `workspace/ads/account.md` — lowercase, ASCII, hyphenated, 2-3 words max; fall back to CID if needed
 3. **Write the draft** to `workspace/ads/drafts/YYYY-MM-DD-[account-slug]-[type].md`
 4. **Update the index** at `workspace/ads/drafts/_index.md`
 5. **If one audit run creates 2+ drafts, also write** `workspace/ads/drafts/_batch-YYYY-MM-DD-[account-slug].md` as the durable audit packet for that run
-6. **Announce the draft** in the analysis output: "Draft created: `workspace/ads/drafts/2026-03-14-east-coast-negatives.md` — 8 negative keywords for Campaign X"
+6. **Announce the draft** in the analysis output: "Draft created: `workspace/ads/drafts/2026-03-14-acme-plumbing-negatives.md` — 8 negative keywords for Campaign X"
 
 ### Draft quality bar
 - Every proposed action must have: target, detail, risk, reversibility
@@ -225,17 +227,17 @@ Key files:
 
 ## Reference files
 Load on demand (only the ones relevant to the current skill):
-- `google-ads/references/operator-thesis.md`
-- `google-ads/references/intent-map.md`
-- `google-ads/references/query-patterns.md`
-- `google-ads/references/negatives-playbook.md`
-- `google-ads/references/tracking-playbook.md`
-- `google-ads/references/structure-playbook.md`
-- `google-ads/references/rsa-playbook.md`
-- `google-ads/references/budget-playbook.md`
-- `google-ads/references/deliverable-templates.md`
-- `google-ads/references/benchmarks.md`
-- `google-ads/references/landing-page-playbook.md`
+- `<kit>/references/operator-thesis.md`
+- `<kit>/references/intent-map.md`
+- `<kit>/references/query-patterns.md`
+- `<kit>/references/negatives-playbook.md`
+- `<kit>/references/tracking-playbook.md`
+- `<kit>/references/structure-playbook.md`
+- `<kit>/references/rsa-playbook.md`
+- `<kit>/references/budget-playbook.md`
+- `<kit>/references/deliverable-templates.md`
+- `<kit>/references/benchmarks.md`
+- `<kit>/references/landing-page-playbook.md`
 
 ## Routing logic
 ### connect
@@ -278,7 +280,7 @@ Use when the user says "the landing page isn't converting" or wants to understan
 Use when the user wants to review pending drafts, prioritize what to apply, or understand the recommended implementation sequence. Reads all pending drafts, classifies by priority/impact/risk, maps dependencies, and produces a single prioritized backlog snapshot at `workspace/ads/drafts/_summary.md`. Do not reuse `_summary.md` as the audit-run packet; that role belongs to `_batch-*.md`.
 
 ### apply
-Use when the user wants to execute an approved draft. **v1 scope: add negative keywords and pause keywords/ad groups ONLY.** Shows a dry run, requires explicit confirmation, executes via Google Ads API, verifies changes, and writes an audit trail. See `APPLY-LAYER.md` for the full design. See `skills/google-ads-apply/SKILL.md` for the execution protocol.
+Use when the user wants to execute an approved draft. **v1 scope: add negative keywords and pause keywords/ad groups ONLY.** Shows a dry run, requires explicit confirmation, executes via Google Ads API, verifies changes, and writes an audit trail. See `<kit>/APPLY-LAYER.md` for the full design. See `skills/google-ads-apply/SKILL.md` for the execution protocol.
 
 ## Hard Rules
 - Never recommend negatives recklessly

@@ -10,6 +10,8 @@ argument-hint: "[account-slug] | all"
 
 # Google Ads Draft Summary
 
+> **Kit files.** `<kit>` is the `google-ads` skill directory: `~/.claude/skills/google-ads` (Claude Code), `~/.codex/skills/google-ads` (Codex), or the repo root in a git checkout. Find it with `<kit>/scripts/gads-home.sh` if unsure. **Workspace** (`workspace/ads/`) is always relative to the user's current project directory, never inside `<kit>`.
+
 ## Why this skill exists
 
 After an audit, search-term review, or tracking diagnosis, the copilot produces individual draft files.
@@ -20,7 +22,7 @@ But individual files don't answer the operator's real question:
 This skill answers that.
 
 Read first:
-- `drafts/DRAFTS.md` — draft system documentation
+- `<kit>/drafts/DRAFTS.md` — draft system documentation
 
 Read workspace:
 - `workspace/ads/drafts/_index.md` — current queue

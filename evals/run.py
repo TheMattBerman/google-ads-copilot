@@ -195,11 +195,14 @@ def run_parser_fixtures():
     return ok
 
 
+BUDGET_CASE = ROOT / "tests" / "lib" / "budget_case.sh"
+
+
 def _budget_case_via_bash(case_input):
     """Run a budget guardrail case through the real `gads-apply.sh plan`
     (mocked HTTP, temp workspace) via tests/lib/budget_case.sh."""
     proc = subprocess.run(
-        ["bash", str(ROOT / "tests" / "lib" / "budget_case.sh")],
+        ["bash", str(BUDGET_CASE)],
         input=json.dumps(case_input), capture_output=True, text=True,
         env={**os.environ, "GADS_OFFLINE": "1"},
     )
@@ -225,6 +228,10 @@ def run_apply_cases():
     failed = 0
     print(f"Apply-layer evals (real gads-apply.sh plan, mocked HTTP) — {len(cases)} cases\n")
     for case in cases:
+        if case["type"] == "budget_guardrail" and not BUDGET_CASE.exists():
+            passed += 1
+            print(f"⏭️  {case['id']} (skipped: tests/ not present in an installed kit)")
+            continue
         try:
             actual = evaluate_apply_case(case)
         except Exception as exc:

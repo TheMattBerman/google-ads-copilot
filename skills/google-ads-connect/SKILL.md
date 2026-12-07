@@ -10,6 +10,8 @@ argument-hint: setup | healthcheck | select [customer_id]
 
 # Google Ads Connect
 
+> **Kit files.** `<kit>` is the `google-ads` skill directory: `~/.claude/skills/google-ads` (Claude Code), `~/.codex/skills/google-ads` (Codex), or the repo root in a git checkout. Find it with `<kit>/scripts/gads-home.sh` if unsure. **Workspace** (`workspace/ads/`) is always relative to the user's current project directory, never inside `<kit>`.
+
 This skill handles the plumbing so the other skills can focus on strategy.
 
 Read workspace if available:
@@ -56,7 +58,7 @@ Switch to a different account. Updates workspace memory.
 
 | Symptom | Likely Cause | Fix |
 |---------|-------------|-----|
-| MCP tool not found | Server not configured in MCP host | Add config — see `data/mcp-config.md` |
+| MCP tool not found | Server not configured in MCP host | Add config — see `<kit>/data/mcp-config.md` |
 | "No credentials found" | `GOOGLE_APPLICATION_CREDENTIALS` missing or wrong path | Check the env var points to a valid JSON file |
 | "Developer token not approved" | Token missing or pending | Check `GOOGLE_ADS_DEVELOPER_TOKEN` env var |
 | "Project not found" | Wrong project ID | **Use `GOOGLE_CLOUD_PROJECT`** (not `GOOGLE_PROJECT_ID`) |
@@ -88,7 +90,7 @@ Call `list_accessible_customers`. This returns customer IDs and descriptive name
 | # | Customer ID | Descriptive Name | Notes |
 |---|-------------|-------------------|-------|
 | 1 | 1234567890  | Acme Equipment Co. | |
-| 2 | 9876543210  | Metro Recycling LLC | |
+| 2 | 1112223333  | Metro Recycling LLC | |
 | 3 | 1234567890  | [Manager Account] | MCC — not a direct account |
 
 Which account should we work with?
@@ -114,7 +116,7 @@ or
 
 ```
 ⚠️ Warning: You asked about "Acme Equipment" but the closest match is 
-   "Metro Recycling LLC" (9876543210). Please confirm this is the right account,
+   "Metro Recycling LLC" (1112223333). Please confirm this is the right account,
    or provide the correct customer ID.
 ```
 

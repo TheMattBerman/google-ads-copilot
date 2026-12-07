@@ -12,19 +12,21 @@ argument-hint: "[draft-file] | review [draft-file|--all] | status | undo [action
 
 # Google Ads Apply
 
+> **Kit files.** `<kit>` is the `google-ads` skill directory: `~/.claude/skills/google-ads` (Claude Code), `~/.codex/skills/google-ads` (Codex), or the repo root in a git checkout. Find it with `<kit>/scripts/gads-home.sh` if unsure. **Workspace** (`workspace/ads/`) is always relative to the user's current project directory, never inside `<kit>`.
+
 ## Status: LIVE — Write Access Confirmed
 > **API v20 confirmed working** (2026-03-15). v18 is sunset (404), v19 unstable (500).
 > Full write cycle proven: add campaign negative → GAQL verify → remove → verify removal.
 > Keyword pauses and ad group pauses fully scaffolded and hardened.
-> CLI scripts at `scripts/apply-layer/`.
-> Smoke test: `scripts/apply-layer/gads-smoke-test.sh <customer_id>`
-> See `APPLY-LAYER.md` for design details and `scripts/apply-layer/README.md` for the public CLI implementation guide.
-> See `OPERATOR-PLAYBOOK.md` for the full operator workflow loop.
+> CLI scripts at `<kit>/scripts/apply-layer/`.
+> Smoke test: `<kit>/scripts/apply-layer/gads-smoke-test.sh <customer_id>`
+> See `<kit>/APPLY-LAYER.md` for design details and `<kit>/scripts/apply-layer/README.md` for the public CLI implementation guide.
+> See `<kit>/OPERATOR-PLAYBOOK.md` for the full operator workflow loop.
 
 Read first:
-- `OPERATOR-PLAYBOOK.md` — full operator workflow (connect → select → review → apply → verify → undo)
-- `APPLY-LAYER.md` — design document, API specs, error handling
-- `drafts/DRAFTS.md` — draft system documentation
+- `<kit>/OPERATOR-PLAYBOOK.md` — full operator workflow (connect → select → review → apply → verify → undo)
+- `<kit>/APPLY-LAYER.md` — design document, API specs, error handling
+- `<kit>/drafts/DRAFTS.md` — draft system documentation
 
 Read workspace:
 - `workspace/ads/drafts/_index.md` — current queue
@@ -164,8 +166,8 @@ Budget drafts are different:
 - Draft-level `meta.budget_policy` controls whether any net increase is allowed
 
 ### Draft Templates
-- `drafts/templates/negative-draft.md` — negative keyword additions + removals + narrows
-- `drafts/templates/pause-draft.md` — keyword pauses + ad group pauses + impact summary
+- `<kit>/drafts/templates/negative-draft.md` — negative keyword additions + removals + narrows
+- `<kit>/drafts/templates/pause-draft.md` — keyword pauses + ad group pauses + impact summary
 
 ---
 

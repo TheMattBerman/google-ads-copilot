@@ -8,13 +8,15 @@ description: >
 
 # Google Ads PMax
 
+> **Kit files.** `<kit>` is the `google-ads` skill directory: `~/.claude/skills/google-ads` (Claude Code), `~/.codex/skills/google-ads` (Codex), or the repo root in a git checkout. Find it with `<kit>/scripts/gads-home.sh` if unsure. **Workspace** (`workspace/ads/`) is always relative to the user's current project directory, never inside `<kit>`.
+
 Read first:
-- `google-ads/references/operator-thesis.md`
-- `google-ads/references/intent-map.md`
-- `google-ads/references/query-patterns.md`
-- `google-ads/references/structure-playbook.md`
-- `google-ads/references/benchmarks.md`
-- `google-ads/references/deliverable-templates.md`
+- `<kit>/references/operator-thesis.md`
+- `<kit>/references/intent-map.md`
+- `<kit>/references/query-patterns.md`
+- `<kit>/references/structure-playbook.md`
+- `<kit>/references/benchmarks.md`
+- `<kit>/references/deliverable-templates.md`
 
 Read workspace if available:
 - `workspace/ads/account.md`
@@ -80,7 +82,7 @@ WHERE campaign.status = 'ENABLED'
 ORDER BY metrics.cost_micros DESC
 ```
 
-See `data/gaql-recipes.md` for additional queries.
+See `<kit>/data/gaql-recipes.md` for additional queries.
 
 ### Export Mode (no MCP)
 
@@ -105,7 +107,7 @@ Ask the user for:
 3. Compare PMax vs. Search on shared conversion actions.
 4. Look for branded cannibalization signals.
 5. Assess asset group quality.
-6. Attempt PMax query visibility recovery using Steps 5/5b from the shared retrieval ladder (`data/search-term-retrieval.md`).
+6. Attempt PMax query visibility recovery using Steps 5/5b from the shared retrieval ladder (`<kit>/data/search-term-retrieval.md`).
 7. Separate **direct evidence** from **inference**. Query rows from PMax are useful, but they do not automatically carry the same term-level cost / CPA detail as classic Search reports.
 8. Identify what should be protected in dedicated Search campaigns.
 

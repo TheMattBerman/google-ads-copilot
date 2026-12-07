@@ -8,11 +8,13 @@ description: >
 
 # Google Ads Intent Map
 
+> **Kit files.** `<kit>` is the `google-ads` skill directory: `~/.claude/skills/google-ads` (Claude Code), `~/.codex/skills/google-ads` (Codex), or the repo root in a git checkout. Find it with `<kit>/scripts/gads-home.sh` if unsure. **Workspace** (`workspace/ads/`) is always relative to the user's current project directory, never inside `<kit>`.
+
 Read first:
-- `google-ads/references/operator-thesis.md`
-- `google-ads/references/intent-map.md`
-- `google-ads/references/query-patterns.md`
-- `google-ads/references/deliverable-templates.md`
+- `<kit>/references/operator-thesis.md`
+- `<kit>/references/intent-map.md`
+- `<kit>/references/query-patterns.md`
+- `<kit>/references/deliverable-templates.md`
 
 Read workspace if available:
 - `workspace/ads/account.md`
@@ -48,7 +50,7 @@ ORDER BY metrics.impressions DESC
 LIMIT 1000
 ```
 
-**Retrieval ladder** — if the primary query returns no rows, follow the shared retrieval ladder in `data/search-term-retrieval.md`. In `pmax-fallback` mode, use rows for clustering but note that performance metrics are unavailable for intent-class profiling. In `limited` mode, clustering is blocked — request a UI export.
+**Retrieval ladder** — if the primary query returns no rows, follow the shared retrieval ladder in `<kit>/data/search-term-retrieval.md`. In `pmax-fallback` mode, use rows for clustering but note that performance metrics are unavailable for intent-class profiling. In `limited` mode, clustering is blocked — request a UI export.
 
 **Supplementary: Campaign and ad group structure (for routing analysis):**
 ```sql
@@ -68,7 +70,7 @@ WHERE campaign.status = 'ENABLED'
 ORDER BY campaign.name, ad_group.name
 ```
 
-See `data/gaql-recipes.md` for additional queries.
+See `<kit>/data/gaql-recipes.md` for additional queries.
 
 ### Date Range Fallback
 
@@ -81,13 +83,13 @@ Ask the user for:
 - Include: Search term, Campaign, Ad group, Impressions, Clicks, Cost, Conversions, Conv. value
 - Campaign names are essential for routing analysis
 
-See `data/export-formats.md` for recommended format.
+See `<kit>/data/export-formats.md` for recommended format.
 
 ---
 
 ## Process
 1. **Announce mode** (connected/export).
-2. In connected mode, run the shared retrieval ladder (`data/search-term-retrieval.md`). Report `retrieval_mode` in the output header.
+2. In connected mode, run the shared retrieval ladder (`<kit>/data/search-term-retrieval.md`). Report `retrieval_mode` in the output header.
 3. If `pmax-fallback`, use rows for clustering but note that performance profiling is unavailable. If `limited`, clustering is blocked — request a UI export.
 4. Load existing Intent Map from `workspace/ads/intent-map.md` if it exists.
 5. Identify recurring query clusters and modifiers across all terms.
@@ -117,7 +119,7 @@ See `data/export-formats.md` for recommended format.
 ### Structure Draft
 **Trigger:** Two or more distinct intent classes are sharing a single campaign or ad group, AND the performance gap between them is significant (e.g., 2x+ CPA difference, or one class converts and the other doesn't).
 
-Create a draft using `drafts/templates/structure-draft.md`:
+Create a draft using `<kit>/drafts/templates/structure-draft.md`:
 - Write to `workspace/ads/drafts/YYYY-MM-DD-[account-slug]-structure.md`
 - Specify exactly which intent classes to separate, which campaigns/ad groups to split
 - Include keyword lists or patterns that should route to each new bucket
@@ -126,7 +128,7 @@ Create a draft using `drafts/templates/structure-draft.md`:
 ### Negative Draft (secondary)
 **Trigger:** Intent Map reveals a clear junk class that should be excluded account-wide.
 
-Create using `drafts/templates/negative-draft.md` if the junk class is better solved by exclusion than by structure.
+Create using `<kit>/drafts/templates/negative-draft.md` if the junk class is better solved by exclusion than by structure.
 
 ### Always update workspace memory:
 - `workspace/ads/intent-map.md` — the primary deliverable. Rebuild or update the map.

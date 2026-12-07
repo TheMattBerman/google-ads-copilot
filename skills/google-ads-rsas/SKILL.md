@@ -8,12 +8,14 @@ description: >
 
 # Google Ads RSAs
 
+> **Kit files.** `<kit>` is the `google-ads` skill directory: `~/.claude/skills/google-ads` (Claude Code), `~/.codex/skills/google-ads` (Codex), or the repo root in a git checkout. Find it with `<kit>/scripts/gads-home.sh` if unsure. **Workspace** (`workspace/ads/`) is always relative to the user's current project directory, never inside `<kit>`.
+
 Read first:
-- `google-ads/references/operator-thesis.md`
-- `google-ads/references/query-patterns.md`
-- `google-ads/references/intent-map.md`
-- `google-ads/references/rsa-playbook.md`
-- `google-ads/references/deliverable-templates.md`
+- `<kit>/references/operator-thesis.md`
+- `<kit>/references/query-patterns.md`
+- `<kit>/references/intent-map.md`
+- `<kit>/references/rsa-playbook.md`
+- `<kit>/references/deliverable-templates.md`
 
 Read workspace if available:
 - `workspace/ads/account.md`
@@ -65,7 +67,7 @@ ORDER BY metrics.conversions DESC
 LIMIT 200
 ```
 
-**Retrieval ladder** — if the search-term query returns no rows, follow the shared retrieval ladder in `data/search-term-retrieval.md`. In `pmax-fallback` mode, use rows for buyer-language extraction only (language signal, not per-term performance). In `limited` mode, rely on existing asset performance data for copy direction.
+**Retrieval ladder** — if the search-term query returns no rows, follow the shared retrieval ladder in `<kit>/data/search-term-retrieval.md`. In `pmax-fallback` mode, use rows for buyer-language extraction only (language signal, not per-term performance). In `limited` mode, rely on existing asset performance data for copy direction.
 
 **Supplementary: RSA ad-level data:**
 ```sql
@@ -84,7 +86,7 @@ WHERE ad_group_ad.ad.type = 'RESPONSIVE_SEARCH_AD'
   AND segments.date DURING LAST_30_DAYS
 ```
 
-See `data/gaql-recipes.md` for additional queries.
+See `<kit>/data/gaql-recipes.md` for additional queries.
 
 ### Export Mode (no MCP)
 
@@ -98,7 +100,7 @@ Ask the user for:
 ## Process
 1. **Announce mode** (connected/export).
 2. Identify the target query cluster or intent bucket.
-3. For search-term buyer language, run the shared retrieval ladder (`data/search-term-retrieval.md`). In `pmax-fallback`, use rows for language extraction only. In `limited`, rely on asset performance data.
+3. For search-term buyer language, run the shared retrieval ladder (`<kit>/data/search-term-retrieval.md`). In `pmax-fallback`, use rows for language extraction only. In `limited`, rely on asset performance data.
 4. Extract buyer language and repeated modifiers from converting search terms when available, or from PMax query rows when only language visibility is available.
 5. Review current RSA assets: what's BEST, GOOD, LOW, UNRATED?
 5. Determine the core promise and LP fit.
@@ -110,7 +112,7 @@ Ask the user for:
 ### RSA Refresh Draft
 **Trigger:** Analysis shows (a) LOW-performing assets that could be replaced, or (b) buyer language patterns not represented in current ads.
 
-Create using `drafts/templates/rsa-draft.md`:
+Create using `<kit>/drafts/templates/rsa-draft.md`:
 - Write to `workspace/ads/drafts/YYYY-MM-DD-[account-slug]-rsa-refresh.md`
 - Include specific headlines (≤30 chars) and descriptions (≤90 chars)
 - Note pin recommendations (use sparingly)
