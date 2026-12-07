@@ -91,7 +91,9 @@ mutate_count() {
 # ── Sandbox ────────────────────────────────────────────────────────────────
 # t_setup [MOCK_FIXTURE_DIR]  (relative to tests/fixtures/http)
 t_setup() {
-  T=$(mktemp -d "${TMPDIR:-/tmp}/gads-test.XXXXXX")
+  # macOS TMPDIR ends in "/"; build T without "//" so it matches paths the scripts resolve.
+  local _tmp="${TMPDIR:-/tmp}"; _tmp="${_tmp%/}"
+  T=$(mktemp -d "$_tmp/gads-test.XXXXXX")
   # Each test runs in its own subshell; clean up when it exits (GADS_TEST_KEEP=1 keeps it).
   [ "${GADS_TEST_KEEP:-0}" = "1" ] || trap 'cd /; rm -rf "$T"' EXIT
   export HOME="$T/home"
