@@ -89,7 +89,7 @@ See `<kit>/data/gaql-recipes.md` for additional queries.
 
 ### Date Range Fallback
 
-Conversion action configuration queries (no date range) always work. For conversion *performance* queries, if `LAST_30_DAYS` returns zero data, fall back to `LAST_90_DAYS`, then all-time. Configuration queries don't need fallback — they reflect current state regardless. Always state the date range used.
+Conversion action configuration queries (no date range) always work. For conversion *performance* queries, if `LAST_30_DAYS` returns zero data, fall back to an explicit 90-day `BETWEEN` range, then all-time. Configuration queries don't need fallback — they reflect current state regardless. Always state the date range used.
 
 ### Export Mode (no MCP)
 

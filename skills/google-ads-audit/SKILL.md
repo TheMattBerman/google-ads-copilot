@@ -179,7 +179,7 @@ See `<kit>/data/gaql-recipes.md` for additional/variant queries.
 
 All date-ranged queries above default to `LAST_30_DAYS`. If results are empty or near-zero (<$5 total spend):
 
-1. Re-run with `DURING LAST_90_DAYS`
+1. Re-run with an explicit 90-day range: `segments.date BETWEEN 'YYYY-MM-DD' AND 'YYYY-MM-DD'`
 2. If still empty, re-run without a date filter (all-time)
 3. **Always state the date range used** in the output header
 4. **If fallback was needed**, note: "Account dormant — using [range] for historical context"

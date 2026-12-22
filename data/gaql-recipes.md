@@ -436,7 +436,7 @@ LIMIT 100
 ## Notes
 
 - All `cost_micros` values are in micros (1,000,000 = $1.00)
-- GAQL `DURING` clauses: `LAST_7_DAYS`, `LAST_14_DAYS`, `LAST_30_DAYS`, `LAST_90_DAYS`, `LAST_12_MONTHS`, `THIS_MONTH`, `LAST_MONTH`
+- GAQL `DURING` clauses: `LAST_7_DAYS`, `LAST_14_DAYS`, `LAST_30_DAYS`, `THIS_MONTH`, `LAST_MONTH` (there is no 90-day or 12-month literal; use `BETWEEN`)
 - Custom date ranges: `WHERE segments.date BETWEEN 'YYYY-MM-DD' AND 'YYYY-MM-DD'`
 - `LIMIT` recommended for large accounts — start with 500, adjust as needed
 - Not all resource+metric combinations are valid — check the GAQL reference if a query fails
@@ -446,8 +446,8 @@ LIMIT 100
 If a query returns 0 rows or <$5 total spend, widen the date range:
 
 1. `DURING LAST_30_DAYS` (default)
-2. `DURING LAST_90_DAYS`
-3. `DURING LAST_12_MONTHS`
+2. `BETWEEN '<90 days ago>' AND '<today>'`
+3. `BETWEEN '<365 days ago>' AND '<today>'`
 4. No date filter (all time)
 
 Always note which range was used in the output. See the main skill's Date Range Fallback Protocol.
