@@ -117,7 +117,7 @@ See `<kit>/data/gaql-recipes.md` for additional queries.
 
 ### Date Range Fallback
 
-If `LAST_30_DAYS` returns 0 rows or <$5 total spend, fall back to `LAST_90_DAYS`, then all-time (no date filter). Negative keyword analysis is LESS time-sensitive than budget analysis — historical waste patterns are still actionable even if the data is older. Always state the date range used.
+If `LAST_30_DAYS` returns 0 rows or <$5 total spend, fall back to an explicit 90-day `BETWEEN` range, then all-time (no date filter). Negative keyword analysis is LESS time-sensitive than budget analysis — historical waste patterns are still actionable even if the data is older. Always state the date range used.
 
 ### Export Mode (no MCP)
 

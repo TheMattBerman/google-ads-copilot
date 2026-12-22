@@ -75,7 +75,7 @@ See `<kit>/data/gaql-recipes.md` for additional queries.
 
 ### Date Range Fallback
 
-If `LAST_30_DAYS` returns too few terms for meaningful clustering (<20 terms), fall back to `LAST_90_DAYS`, then all-time. Intent mapping benefits from volume — more search terms means better clustering. Always state the date range used.
+If `LAST_30_DAYS` returns too few terms for meaningful clustering (<20 terms), fall back to an explicit 90-day `BETWEEN` range, then all-time. Intent mapping benefits from volume — more search terms means better clustering. Always state the date range used.
 
 ### Export Mode (no MCP)
 

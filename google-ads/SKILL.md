@@ -123,8 +123,8 @@ Some accounts are dormant, sparse, or seasonal. Naive recent-period pulls can mi
 | Priority | Date Range | GAQL Clause | Use When |
 |----------|------------|-------------|----------|
 | 1st | Last 30 days | `DURING LAST_30_DAYS` | Default — most relevant for active accounts |
-| 2nd | Last 90 days | `DURING LAST_90_DAYS` | 30 days returned zero or near-zero data |
-| 3rd | Last 12 months | `DURING LAST_12_MONTHS` | 90 days still sparse |
+| 2nd | Last 90 days | `BETWEEN '<90 days ago>' AND '<today>'` | 30 days returned zero or near-zero data |
+| 3rd | Last 12 months | `BETWEEN '<365 days ago>' AND '<today>'` | 90 days still sparse |
 | 4th | All time | *(no date filter)* | Account is truly dormant — pull all available history |
 
 **Rules:**
@@ -136,7 +136,7 @@ Some accounts are dormant, sparse, or seasonal. Naive recent-period pulls can mi
 6. **When comparing periods**, both periods must have data. If current period is empty, note it as "no current activity" rather than showing misleading -100% deltas.
 
 **Implementation in skills:**
-Each skill's primary query should use `DURING LAST_30_DAYS`. If the result set is empty or trivially small, re-run with `DURING LAST_90_DAYS`, then without a date filter. Document which range produced the data in the output header.
+Each skill's primary query should use `DURING LAST_30_DAYS`. If the result set is empty or trivially small, re-run with an explicit 90-day `BETWEEN 'YYYY-MM-DD' AND 'YYYY-MM-DD'` range (`LAST_90_DAYS` and `LAST_12_MONTHS` are not valid GAQL literals), then without a date filter. Document which range produced the data in the output header.
 
 ### Mode Announcement
 

@@ -116,7 +116,7 @@ See `<kit>/data/gaql-recipes.md` for additional queries.
 
 ### Date Range Fallback
 
-If `LAST_30_DAYS` returns 0 rows or <$5 total spend, fall back to `LAST_90_DAYS`, then all-time (no date filter). Always state the date range used in the output. See the main skill's Date Range Fallback Protocol for details.
+If `LAST_30_DAYS` returns 0 rows or <$5 total spend, fall back to an explicit 90-day `BETWEEN` range, then all-time (no date filter). Always state the date range used in the output. See the main skill's Date Range Fallback Protocol for details.
 
 ### Export Mode (no MCP)
 

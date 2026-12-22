@@ -88,7 +88,7 @@ See `<kit>/data/gaql-recipes.md` for additional queries.
 
 ### Date Range Fallback
 
-If `LAST_30_DAYS` returns 0 rows, fall back to `LAST_90_DAYS`. For budget analysis, older data is less useful — if 90 days is also empty, note "Account dormant: no activity to base budget decisions on" and recommend a plan or audit instead. Always state the date range used.
+If `LAST_30_DAYS` returns 0 rows, fall back to an explicit 90-day `BETWEEN` range. For budget analysis, older data is less useful — if 90 days is also empty, note "Account dormant: no activity to base budget decisions on" and recommend a plan or audit instead. Always state the date range used.
 
 ### Export Mode (no MCP)
 
